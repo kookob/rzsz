@@ -123,10 +123,13 @@ pub fn get_receiver_init<R: Read + AsFd, W: Write>(
         // Send ZRQINIT
         session.send_pos_header(FrameType::ZrqInit, 0, out)?;
 
-        // Use short timeout during init for responsive cancel
+        // Use short timeout during init for responsive cancel.
+        // No receiver yet: a bare Ctrl+C is the user giving up.
         let saved_timeout = session.rx_timeout_tenths;
         session.rx_timeout_tenths = INIT_TIMEOUT_TENTHS;
+        session.abort_on_intr = true;
         let result = session.receive_header(reader);
+        session.abort_on_intr = false;
         session.rx_timeout_tenths = saved_timeout;
 
         match result {

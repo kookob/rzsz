@@ -178,7 +178,7 @@ pub fn send_zrinit_burst<W: Write>(
 
 /// Errors that end the session immediately (everything else is retried).
 fn is_fatal(e: &ZError) -> bool {
-    matches!(e, ZError::Io(_) | ZError::Cancelled)
+    matches!(e, ZError::Io(_) | ZError::Cancelled | ZError::Interrupted)
 }
 
 /// Send ZRINIT and wait for the sender's ZFILE. Returns the ZFILE data
@@ -202,6 +202,8 @@ pub fn try_zmodem<R: Read + AsFd, W: Write>(
         // Read next header (C lrz: "again:" label)
         match session.receive_header(reader) {
             Ok(hdr) => {
+                // The sender is talking: from here on 0x03 is data, not Ctrl+C.
+                session.abort_on_intr = false;
                 let crc32 = hdr.encoding == FrameEncoding::Bin32;
                 match hdr.frame_type {
                     FrameType::ZrqInit => {
@@ -287,6 +289,10 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
     // This matches C lrz behavior and is the single biggest factor in
     // "time from file pick to transfer start".
     send_zrinit_burst(session, out, 5)?;
+
+    // Until the sender's first frame arrives, Ctrl+C aborts (terminals
+    // without ZModem support would otherwise hang here for minutes).
+    session.abort_on_intr = true;
 
     loop {
         // Wait for ZFILE (empty data = ZFIN handshake done, session over)

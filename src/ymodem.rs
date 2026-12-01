@@ -10,11 +10,10 @@ use crate::serial::reader::ModemReader;
 use crate::xmodem;
 use crate::zmodem::crc::update_crc16;
 
-const SOH: u8 = 0x01;
 const STX: u8 = 0x02;
+const EOT: u8 = 0x04;
 const ACK: u8 = 0x06;
 const NAK: u8 = 0x15;
-const CAN: u8 = 0x18;
 const WANTCRC: u8 = b'C';
 
 const TIMEOUT_TENTHS: u32 = 100;
@@ -27,6 +26,8 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
     files: &[&Path],
 ) -> Result<u64, io::Error> {
     let mut total_bytes: u64 = 0;
+    // Ctrl+C aborts only until the receiver's first 'C'/NAK.
+    let mut abort_on_intr = true;
 
     for path in files {
         let metadata = fs::metadata(path)?;
@@ -37,14 +38,15 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
         let file_size = metadata.len();
 
         // Wait for 'C' from receiver
-        let use_crc = wait_for_crc(reader)?;
+        let use_crc = xmodem::wait_for_start(reader, abort_on_intr)?;
+        abort_on_intr = false;
 
-        // Send block 0: filename + size (send_ymodem_block consumes the ACK)
+        // Send block 0: filename + size (send_block consumes the ACK)
         let header = build_ymodem_header(&file_name, file_size);
-        send_ymodem_block(reader, out, &header, 0, use_crc)?;
+        xmodem::send_block(reader, out, &header, 0, use_crc)?;
 
         // After ACK'ing block 0, receiver sends 'C' to request data start
-        let use_crc = wait_for_crc(reader)?;
+        let use_crc = xmodem::wait_for_start(reader, false)?;
 
         // Send file data using XModem-1K blocks (skip handshake)
         let bytes = xmodem::xmodem_send_blocks(reader, out, path, true, use_crc)?;
@@ -52,9 +54,9 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
     }
 
     // Send empty block 0 to end batch
-    let use_crc = wait_for_crc(reader)?;
+    let use_crc = xmodem::wait_for_start(reader, abort_on_intr)?;
     let empty_header = vec![0u8; 128];
-    send_ymodem_block(reader, out, &empty_header, 0, use_crc)?;
+    xmodem::send_block(reader, out, &empty_header, 0, use_crc)?;
 
     Ok(total_bytes)
 }
@@ -67,19 +69,44 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
 ) -> Result<Vec<String>, io::Error> {
     let mut received_files = Vec::new();
 
+    let mut errors = 0u32;
+    // Ctrl+C aborts only until the sender's first block arrives.
+    let mut abort_on_intr = true;
+
     loop {
         // Send 'C' to request CRC mode
         out.write_all(&[WANTCRC])?;
         out.flush()?;
 
-        // Receive block 0 (file header)
-        let first = reader.read_byte(TIMEOUT_TENTHS)?;
-        if first != SOH && first != STX {
-            continue;
+        // Receive block 0 (file header). Line noise is skipped; a timeout or
+        // a damaged block just asks again (C lrz: wcrxpn/wcgetsec).
+        let first = xmodem::wait_block_start(reader, abort_on_intr)?;
+        if first.is_some() {
+            abort_on_intr = false;
         }
-
-        let block_size = if first == STX { 1024 } else { 128 };
-        let (sectnum, header) = receive_raw_block(reader, block_size, true)?;
+        let block = match first {
+            Some(EOT) => {
+                // Repeated EOT: the sender missed our ACK. ACK it again.
+                out.write_all(&[ACK])?;
+                out.flush()?;
+                continue;
+            }
+            Some(b) => receive_raw_block(reader, if b == STX { 1024 } else { 128 }, true),
+            None => Err(io::Error::new(io::ErrorKind::TimedOut, "no file header")),
+        };
+        let (sectnum, header) = match block {
+            Ok(v) => v,
+            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::InvalidData) => {
+                errors += 1;
+                if errors > RETRY_MAX {
+                    return Err(e);
+                }
+                reader.purge();
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        errors = 0;
 
         // Validate that block 0 has sectnum == 0
         if sectnum != 0 {
@@ -169,68 +196,6 @@ fn build_ymodem_header(filename: &str, filesize: u64) -> Vec<u8> {
     buf[meta_start..meta_start + meta_len].copy_from_slice(&size_bytes[..meta_len]);
 
     buf
-}
-
-fn wait_for_crc<R: Read + AsFd>(reader: &mut ModemReader<R>) -> Result<bool, io::Error> {
-    for _ in 0..RETRY_MAX {
-        match reader.read_byte(TIMEOUT_TENTHS) {
-            Ok(WANTCRC) => return Ok(true),
-            Ok(NAK) => return Ok(false),
-            Ok(CAN) => {
-                // Require two consecutive CAN bytes to cancel
-                if let Ok(CAN) = reader.read_byte(TIMEOUT_TENTHS) {
-                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled"));
-                }
-                // Single CAN — ignore and keep waiting
-                continue;
-            }
-            _ => continue,
-        }
-    }
-    Err(io::Error::new(io::ErrorKind::TimedOut, "no CRC request"))
-}
-
-fn send_ymodem_block<R: Read + AsFd, W: Write>(
-    reader: &mut ModemReader<R>,
-    out: &mut W,
-    data: &[u8],
-    sectnum: u8,
-    use_crc: bool,
-) -> Result<(), io::Error> {
-    let header_byte = if data.len() > 128 { STX } else { SOH };
-
-    for _ in 0..RETRY_MAX {
-        out.write_all(&[header_byte, sectnum, !sectnum])?;
-        out.write_all(data)?;
-
-        if use_crc {
-            let mut crc: u16 = 0;
-            for &b in data {
-                crc = update_crc16(crc, b);
-            }
-            crc = update_crc16(update_crc16(crc, 0), 0);
-            out.write_all(&[(crc >> 8) as u8, crc as u8])?;
-        } else {
-            let checksum: u8 = data.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
-            out.write_all(&[checksum])?;
-        }
-        out.flush()?;
-
-        match reader.read_byte(TIMEOUT_TENTHS) {
-            Ok(ACK) => return Ok(()),
-            Ok(NAK) | Ok(WANTCRC) => continue,
-            Ok(CAN) => {
-                // Require two consecutive CAN bytes to cancel
-                if let Ok(CAN) = reader.read_byte(TIMEOUT_TENTHS) {
-                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled"));
-                }
-                // Single CAN — treat as noise, retry
-                continue;
-            }
-            _ => continue,
-        }
-    }
-    Err(io::Error::other("too many retries"))
 }
 
 fn receive_raw_block<R: Read + AsFd>(

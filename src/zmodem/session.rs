@@ -17,6 +17,8 @@ pub enum ZError {
     InvalidFrame(u8),
     TooManyErrors,
     GarbageCount(usize),
+    /// User pressed Ctrl+C before the peer sent any ZModem frame.
+    Interrupted,
 }
 
 impl From<io::Error> for ZError {
@@ -42,6 +44,7 @@ impl std::fmt::Display for ZError {
             ZError::InvalidFrame(b) => write!(f, "invalid frame type: {b:#x}"),
             ZError::TooManyErrors => write!(f, "too many errors"),
             ZError::GarbageCount(n) => write!(f, "too much garbage ({n} bytes)"),
+            ZError::Interrupted => write!(f, "interrupted by user"),
         }
     }
 }
@@ -89,6 +92,11 @@ pub struct Session {
     pub attn: Vec<u8>,
     pub escape_all_ctrl: bool,
     pub rx_window: usize,
+    /// Treat a bare Ctrl+C (0x03) between headers as a user abort. Only set
+    /// while waiting for the peer's first frame: until then the tty carries
+    /// nothing but keystrokes (e.g. a terminal without ZModem support, where
+    /// ISIG is off in raw mode and Ctrl+C would otherwise do nothing).
+    pub abort_on_intr: bool,
 }
 
 impl Default for Session {
@@ -112,6 +120,7 @@ impl Session {
             // ZRPOS the stale data still in flight must fit in here times
             // RETRY_MAX, or the receiver gives up before it resyncs.
             rx_window: 40_000,
+            abort_on_intr: false,
         }
     }
 
@@ -361,6 +370,7 @@ impl Session {
                     // Reset CAN counter — valid frame start
 
                 }
+                0x03 if self.abort_on_intr => return Err(ZError::Interrupted),
                 _ => {
                     garbage_count += 1;
                     if garbage_count > self.rx_window {

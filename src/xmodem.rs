@@ -16,10 +16,106 @@ const EOT: u8 = 0x04;   // End of transmission
 const ACK: u8 = 0x06;   // Acknowledge
 const NAK: u8 = 0x15;   // Negative acknowledge
 const CAN: u8 = 0x18;   // Cancel
+const INTR: u8 = 0x03;  // Ctrl+C (raw mode: ISIG is off, so it arrives as a byte)
 const WANTCRC: u8 = b'C'; // Request CRC mode
 
 const RETRY_MAX: u32 = 10;
 const TIMEOUT_TENTHS: u32 = 100; // 10 seconds
+
+/// Stray bytes tolerated in one wait before it counts as a failed attempt.
+/// On a pty the protocol shares the line with whatever the other side
+/// prints (shell output, stderr messages), so noise is normal, not fatal.
+const GARBAGE_MAX: u32 = 1024;
+
+/// The receiver's answer to a block, EOT or our wait for a start signal.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Reply {
+    Ack,
+    Nak,
+    WantCrc,
+    /// Timed out, or nothing but line noise for GARBAGE_MAX bytes.
+    Silent,
+}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled")
+}
+
+/// Ctrl+C before the peer sent anything: almost always a terminal without
+/// X/YModem support that just sits there. Wrapped in `io::Error::other` so
+/// it can be told apart: `ErrorKind::Interrupted` would be retried away by
+/// std helpers such as `read_exact`.
+#[derive(Debug)]
+struct UserAbort;
+
+impl std::fmt::Display for UserAbort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("interrupted by user")
+    }
+}
+
+impl std::error::Error for UserAbort {}
+
+fn user_abort() -> io::Error {
+    io::Error::other(UserAbort)
+}
+
+/// True if `e` is the Ctrl+C abort raised while waiting for the peer.
+pub fn is_user_abort(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<UserAbort>())
+}
+
+/// Wait for ACK, NAK or 'C'. Anything else is line noise and is skipped
+/// without consuming a retry (C lsz: wcputsec/getnak); CAN CAN cancels.
+/// With `abort_on_intr` (the peer has not answered yet), a bare Ctrl+C is
+/// the user giving up.
+pub(crate) fn read_reply<R: Read + AsFd>(
+    reader: &mut ModemReader<R>,
+    abort_on_intr: bool,
+) -> io::Result<Reply> {
+    let mut last = 0u8;
+    for _ in 0..GARBAGE_MAX {
+        let c = match reader.read_byte(TIMEOUT_TENTHS) {
+            Ok(c) => c,
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(Reply::Silent),
+            Err(e) => return Err(e),
+        };
+        match c {
+            ACK => return Ok(Reply::Ack),
+            NAK => return Ok(Reply::Nak),
+            WANTCRC => return Ok(Reply::WantCrc),
+            CAN if last == CAN => return Err(cancelled()),
+            INTR if abort_on_intr => return Err(user_abort()),
+            _ => last = c,
+        }
+    }
+    Ok(Reply::Silent)
+}
+
+/// Wait for the first byte of a block (SOH/STX) or EOT, skipping line
+/// noise. Returns None on timeout or a noise flood; CAN CAN cancels.
+/// `abort_on_intr`: see `read_reply`. Never set once data is flowing,
+/// where 0x03 is just a data byte.
+pub(crate) fn wait_block_start<R: Read + AsFd>(
+    reader: &mut ModemReader<R>,
+    abort_on_intr: bool,
+) -> io::Result<Option<u8>> {
+    let mut last = 0u8;
+    for _ in 0..GARBAGE_MAX {
+        let c = match reader.read_byte(TIMEOUT_TENTHS) {
+            Ok(c) => c,
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        match c {
+            SOH | STX | EOT => return Ok(Some(c)),
+            CAN if last == CAN => return Err(cancelled()),
+            INTR if abort_on_intr => return Err(user_abort()),
+            _ => last = c,
+        }
+    }
+    Ok(None)
+}
 
 /// Result of receiving a single block.
 enum BlockResult {
@@ -37,7 +133,7 @@ pub fn xmodem_send<R: Read + AsFd, W: Write>(
     use_1k: bool,
 ) -> Result<u64, io::Error> {
     // Wait for NAK or 'C' from receiver
-    let use_crc = wait_for_start(reader)?;
+    let use_crc = wait_for_start(reader, true)?;
 
     xmodem_send_blocks(reader, out, path, use_1k, use_crc)
 }
@@ -71,7 +167,7 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
         }
 
         // Send block with retries
-        send_block(reader, out, &buf, sectnum, use_crc, block_size)?;
+        send_block(reader, out, &buf, sectnum, use_crc)?;
 
         bytes_sent += n as u64;
         sectnum = sectnum.wrapping_add(1);
@@ -81,10 +177,8 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
     for _ in 0..RETRY_MAX {
         out.write_all(&[EOT])?;
         out.flush()?;
-        match reader.read_byte(TIMEOUT_TENTHS) {
-            Ok(ACK) => return Ok(bytes_sent),
-            Ok(NAK) => continue,
-            _ => continue,
+        if read_reply(reader, false)? == Reply::Ack {
+            return Ok(bytes_sent);
         }
     }
 
@@ -103,7 +197,7 @@ pub fn xmodem_receive<R: Read + AsFd, W: Write>(
     out.write_all(&[start_byte])?;
     out.flush()?;
 
-    xmodem_receive_blocks(reader, out, dest, use_crc)
+    receive_blocks(reader, out, dest, use_crc, true)
 }
 
 /// Receive file data as XModem blocks without sending the initial C/NAK handshake.
@@ -116,18 +210,41 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     dest: &Path,
     use_crc: bool,
 ) -> Result<u64, io::Error> {
-    let mut file = File::create(dest)?;
+    receive_blocks(reader, out, dest, use_crc, false)
+}
+
+/// `abort_on_intr`: Ctrl+C aborts until the sender's first block arrives.
+/// The file is only created then, so an aborted `rx file` leaves an
+/// existing file untouched.
+fn receive_blocks<R: Read + AsFd, W: Write>(
+    reader: &mut ModemReader<R>,
+    out: &mut W,
+    dest: &Path,
+    use_crc: bool,
+    abort_on_intr: bool,
+) -> Result<u64, io::Error> {
+    let mut file: Option<File> = None;
     let mut sectnum: u8 = 1;
     let mut bytes_received: u64 = 0;
+    let mut errors = 0u32;
 
     loop {
-        let first = match reader.read_byte(TIMEOUT_TENTHS) {
-            Ok(b) => b,
-            Err(_) => {
+        let first = match wait_block_start(reader, abort_on_intr && file.is_none())? {
+            Some(b) => b,
+            None => {
+                errors += 1;
+                if errors > RETRY_MAX {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "no data from sender"));
+                }
                 out.write_all(&[NAK])?;
                 out.flush()?;
                 continue;
             }
+        };
+        errors = 0;
+        let file = match file {
+            Some(ref mut f) => f,
+            None => file.insert(File::create(dest)?),
         };
 
         match first {
@@ -154,54 +271,46 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
                     }
                 }
             }
-            EOT => {
+            _ => {
+                // EOT (wait_block_start returns nothing else)
                 out.write_all(&[ACK])?;
                 out.flush()?;
                 break;
             }
-            CAN => {
-                // Require two consecutive CAN bytes to cancel
-                if let Ok(CAN) = reader.read_byte(TIMEOUT_TENTHS) {
-                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled"));
-                }
-            }
-            _ => continue,
         }
     }
 
     Ok(bytes_received)
 }
 
-fn wait_for_start<R: Read + AsFd>(reader: &mut ModemReader<R>) -> Result<bool, io::Error> {
+/// Wait for the receiver's start signal: Ok(true) for 'C' (CRC), Ok(false)
+/// for NAK (checksum). Line noise does not count against the retries.
+/// `abort_on_intr`: only for the very first wait of a session.
+pub(crate) fn wait_for_start<R: Read + AsFd>(
+    reader: &mut ModemReader<R>,
+    abort_on_intr: bool,
+) -> Result<bool, io::Error> {
     for _ in 0..RETRY_MAX {
-        match reader.read_byte(TIMEOUT_TENTHS) {
-            Ok(WANTCRC) => return Ok(true),
-            Ok(NAK) => return Ok(false),
-            Ok(CAN) => {
-                // Require two consecutive CAN bytes to cancel
-                if let Ok(CAN) = reader.read_byte(TIMEOUT_TENTHS) {
-                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled"));
-                }
-                // Single CAN — ignore and keep waiting
-                continue;
-            }
-            _ => continue,
+        match read_reply(reader, abort_on_intr)? {
+            Reply::WantCrc => return Ok(true),
+            Reply::Nak => return Ok(false),
+            Reply::Ack | Reply::Silent => continue,
         }
     }
     Err(io::Error::new(io::ErrorKind::TimedOut, "no start signal"))
 }
 
-fn send_block<R: Read + AsFd, W: Write>(
+/// Send one block (STX for 1024 bytes, SOH for 128) until it is ACKed.
+pub(crate) fn send_block<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     data: &[u8],
     sectnum: u8,
     use_crc: bool,
-    block_size: usize,
 ) -> Result<(), io::Error> {
-    let header_byte = if block_size == 1024 { STX } else { SOH };
+    let header_byte = if data.len() > 128 { STX } else { SOH };
 
-    for attempt in 0..RETRY_MAX {
+    for _ in 0..RETRY_MAX {
         out.write_all(&[header_byte, sectnum, !sectnum])?;
         out.write_all(data)?;
 
@@ -218,23 +327,8 @@ fn send_block<R: Read + AsFd, W: Write>(
         }
         out.flush()?;
 
-        match reader.read_byte(TIMEOUT_TENTHS) {
-            Ok(ACK) => return Ok(()),
-            Ok(NAK) | Ok(WANTCRC) => {
-                if attempt == 0 && use_crc {
-                    // First NAK after CRC might mean receiver wants checksum
-                }
-                continue;
-            }
-            Ok(CAN) => {
-                // Require two consecutive CAN bytes to cancel
-                if let Ok(CAN) = reader.read_byte(TIMEOUT_TENTHS) {
-                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled"));
-                }
-                // Single CAN — treat as noise, retry
-                continue;
-            }
-            _ => continue,
+        if read_reply(reader, false)? == Reply::Ack {
+            return Ok(());
         }
     }
     Err(io::Error::other("too many retries"))

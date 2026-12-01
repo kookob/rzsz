@@ -188,6 +188,35 @@ fn main() {
     }
 }
 
+/// Ctrl+C before the peer answered almost always means the terminal has no
+/// ZModem support (e.g. Windows Terminal): it just printed our handshake.
+fn no_zmodem_hint(e: &rzsz::zmodem::session::ZError) -> &'static str {
+    match e {
+        rzsz::zmodem::session::ZError::Interrupted =>
+            "\r\n(no ZModem reply from the terminal -- it may not support ZModem)",
+        _ => "",
+    }
+}
+
+fn exit_code_for(e: &rzsz::zmodem::session::ZError) -> i32 {
+    match e {
+        rzsz::zmodem::session::ZError::Interrupted => 130, // 128 + SIGINT
+        _ => 1,
+    }
+}
+
+/// Report an X/YModem failure and exit. Ctrl+C before the peer answered
+/// (see `xmodem::is_user_abort`) gets a hint and exit code 130 like ZModem.
+/// No cancel sequence: nothing on the other side is in X/YModem mode.
+fn xy_fail(program_name: &str, e: &std::io::Error, proto: &str) -> ! {
+    if rzsz::xmodem::is_user_abort(e) {
+        eprintln!("\r{program_name}: {e}\r\n(no reply from the terminal -- it may not support {proto})");
+        process::exit(130); // 128 + SIGINT
+    }
+    eprintln!("\r{program_name}: {e}");
+    process::exit(1);
+}
+
 fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
@@ -198,7 +227,7 @@ fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool) -> ! {
     drop(out); drop(reader); drop(guard);
     match result {
         Ok(bytes) => { eprintln!("\r{file}: {bytes} bytes sent"); process::exit(0); }
-        Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
+        Err(e) => xy_fail(program_name, &e, "XModem"),
     }
 }
 
@@ -212,7 +241,7 @@ fn do_xmodem_receive(program_name: &str, dest: &str) -> ! {
     drop(out); drop(reader); drop(guard);
     match result {
         Ok(bytes) => { eprintln!("\r{dest}: {bytes} bytes received"); process::exit(0); }
-        Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
+        Err(e) => xy_fail(program_name, &e, "XModem"),
     }
 }
 
@@ -227,7 +256,7 @@ fn do_ymodem_send(program_name: &str, files: &[String]) -> ! {
     drop(out); drop(reader); drop(guard);
     match result {
         Ok(bytes) => { eprintln!("\r{bytes} bytes sent"); process::exit(0); }
-        Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
+        Err(e) => xy_fail(program_name, &e, "YModem"),
     }
 }
 
@@ -246,7 +275,7 @@ fn do_ymodem_receive(program_name: &str, quiet: bool) -> ! {
             }
             process::exit(0);
         }
-        Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
+        Err(e) => xy_fail(program_name, &e, "YModem"),
     }
 }
 
@@ -272,8 +301,8 @@ fn do_send(program_name: &str, files: &[String], config: &SenderConfig) -> ! {
             // C lsz: canit() so a terminal stuck in ZModem mode lets go
             let _ = session.encoder.send_cancel(&mut out);
             drop(out); drop(reader); drop(guard);
-            eprintln!("{program_name}: {e}");
-            process::exit(1);
+            eprintln!("\r{program_name}: {e}{}", no_zmodem_hint(&e));
+            process::exit(exit_code_for(&e));
         }
 
         let total_size: u64 = files.iter()
@@ -356,10 +385,11 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
                 // C lrz: canit() so the terminal's sz stops and the shell
                 // doesn't get the rest of the transfer as keystrokes
                 let _ = session.encoder.send_cancel(&mut out);
-                let msg = format!("{program_name}: {e}");
+                let msg = format!("\r{program_name}: {e}{}", no_zmodem_hint(e));
+                let code = exit_code_for(e);
                 drop(out); drop(reader); guard.take();
                 eprintln!("{msg}");
-                1
+                code
             }
         };
     }
