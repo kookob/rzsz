@@ -78,7 +78,7 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(_bytes) => { if !quiet { eprintln!("\rComplete: {}", files[0]); } }
+            Ok(bytes) => { if !quiet { eprintln!("\r{}: {bytes} bytes sent", files[0]); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -101,7 +101,7 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(_bytes) => { if !quiet { eprintln!("\rComplete"); } }
+            Ok(bytes) => { if !quiet { eprintln!("\r{bytes} bytes sent"); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -243,7 +243,7 @@ fn main() {
             ) {
                 Ok(bytes) => {
                     if bytes > 0 && !config.quiet {
-                        eprintln!("\rComplete: {}", file_path);
+                        eprintln!("\r{file_path}: {bytes} bytes sent");
                     }
                     bytes_left = bytes_left.saturating_sub(bytes);
                 }

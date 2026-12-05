@@ -51,7 +51,7 @@ impl Progress {
     ) -> Self {
         let mut status = StatusWriter::new();
         if !quiet {
-            let _ = writeln!(status, "{}: {}", direction.title(), name);
+            let _ = write!(status, "{}: {}\r\n", direction.title(), name);
         }
         let now = Instant::now();
         Self {
@@ -97,8 +97,8 @@ impl Progress {
             Some(total) => {
                 let _ = write!(
                     self.status,
-                    "\rBytes {}: {}/{}   B/s: {}\x1b[K",
-                    label, self.displayed, total, bps
+                    "\rBytes {}: {}/{} ({}%)  B/s: {}\x1b[K",
+                    label, self.displayed, total, (self.displayed * 100) / total, bps
                 );
             }
             None => {
@@ -113,9 +113,9 @@ impl Progress {
     }
 
     pub fn finish(&mut self, position: u64) {
-        if !self.quiet {
+        if !self.quiet && (self.verbosity > 0) {
             self.update(position, true);
-            let _ = writeln!(self.status);
+            let _ = write!(self.status, "\r\n");
         }
         self.finished = true;
     }
@@ -123,8 +123,8 @@ impl Progress {
 
 impl Drop for Progress {
     fn drop(&mut self) {
-        if !self.quiet && !self.finished {
-            let _ = writeln!(self.status);
+        if !self.quiet && (self.verbosity > 0) && !self.finished {
+            let _ = write!(self.status, "\r\n");
         }
     }
 }

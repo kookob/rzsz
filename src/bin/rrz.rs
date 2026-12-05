@@ -70,7 +70,7 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(_bytes) => { if !quiet { eprintln!("\rComplete: {dest}"); } }
+            Ok(bytes) => { if !quiet { eprintln!("\r{dest}: {bytes} bytes received"); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -87,9 +87,10 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(files) => {
+            Ok((files, total_bytes)) => {
                 if !quiet {
-                    for f in &files { eprintln!("\rComplete: {f}"); }
+                    for f in &files { eprintln!("\r{f}"); }
+                    eprintln!("\r{} file(s): {total_bytes} bytes received", files.len());
                 }
             }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
@@ -229,7 +230,7 @@ fn main() {
         }
 
         exit_code = match receiver::receive_files(&mut session, &mut reader, &mut out, &config) {
-            Ok(ref files) => {
+            Ok((ref files, total_bytes)) => {
                 // Store file list, will print after terminal restore
                 let names: Vec<String> = files.clone();
                 drop(out);
@@ -237,9 +238,8 @@ fn main() {
                 // Restore terminal before printing
                 guard.take();
                 if !config.quiet {
-                    for f in &names {
-                        eprintln!("Complete: {f}");
-                    }
+                    for f in &names { eprintln!("{f}"); }
+                    eprintln!("{} file(s): {total_bytes} bytes received", names.len());
                 }
                 0
             }

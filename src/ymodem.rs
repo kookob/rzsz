@@ -68,8 +68,9 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
     output_dir: &Path,
     quiet: bool,
     verbosity: u8,
-) -> Result<Vec<String>, io::Error> {
+) -> Result<(Vec<String>, u64), io::Error> {
     let mut received_files = Vec::new();
+    let mut total_bytes: u64 = 0;
 
     loop {
         // Send 'C' to request CRC mode
@@ -146,6 +147,7 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
 
         // Receive file data (skip initial C/NAK handshake)
         let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true, quiet, verbosity, (file_size > 0).then_some(file_size))?;
+        total_bytes += bytes;
 
         // Truncate to actual file size if known (remove XModem padding)
         if file_size > 0 && bytes > file_size {
@@ -156,7 +158,7 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
         received_files.push(file_name);
     }
 
-    Ok(received_files)
+    Ok((received_files, total_bytes))
 }
 
 fn build_ymodem_header(filename: &str, filesize: u64) -> Vec<u8> {

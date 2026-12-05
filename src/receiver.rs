@@ -279,8 +279,9 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     config: &ReceiverConfig,
-) -> Result<Vec<String>, ZError> {
+) -> Result<(Vec<String>, u64), ZError> {
     let mut received_files = Vec::new();
+    let mut total_bytes: u64 = 0;
 
     // Startup burst: 5 back-to-back ZRINITs so the terminal emulator's
     // sz (spawned AFTER the user picks a file) sees one immediately
@@ -293,7 +294,7 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
         // Wait for ZFILE (empty data = ZFIN handshake done, session over)
         let header_data = try_zmodem(session, reader, out)?;
         if header_data.is_empty() {
-            break Ok(received_files);
+            break Ok((received_files, total_bytes));
         }
 
         let file_info = match parse_file_header(&header_data) {
@@ -307,7 +308,7 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
 
         // Batch-end marker: sender sends an empty filename to signal no more files.
         if file_info.name.is_empty() {
-            break Ok(received_files);
+            break Ok((received_files, total_bytes));
         }
 
         let name = Path::new(OsStr::from_bytes(&file_info.name));
@@ -347,17 +348,18 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
 
         // Receive file data
         match receive_file_data(session, reader, out, &file_path, start_pos, file_info.size, config) {
-            Ok(_bytes) => {
+            Ok(bytes) => {
                 received_files.push(file_info.display());
+                total_bytes += bytes;
             }
             Err(ZError::Io(ref e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-                break Ok(received_files);
+                break Ok((received_files, total_bytes));
             }
             Err(ZError::Cancelled) => {
                 // User cancelled — send cancel and exit immediately
                 let _ = session.encoder.send_cancel(&mut *out);
                 eprintln!("error receiving {}: transfer cancelled", file_info.display());
-                break Ok(received_files);
+                break Ok((received_files, total_bytes));
             }
             Err(ZError::Io(e)) => {
                 // Local write failed (ZSKIP already sent); the sender may
