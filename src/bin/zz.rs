@@ -163,20 +163,20 @@ fn main() {
                 eprintln!("usage: {program_name} [options] file");
                 process::exit(1);
             }
-            do_xmodem_send(program_name, &files[0], xmodem_1k);
+            do_xmodem_send(program_name, &files[0], xmodem_1k, send_cfg.quiet, send_cfg.verbosity);
         }
         (false, Proto::X) => {
             let dest = files.first().cloned().unwrap_or_else(|| "xmodem.out".to_string());
-            do_xmodem_receive(program_name, &dest);
+            do_xmodem_receive(program_name, &dest, recv_cfg.quiet, recv_cfg.verbosity);
         }
         (true, Proto::Y) => {
             if files.is_empty() {
                 eprintln!("usage: {program_name} [options] file...");
                 process::exit(1);
             }
-            do_ymodem_send(program_name, &files);
+            do_ymodem_send(program_name, &files, send_cfg.quiet, send_cfg.verbosity);
         }
-        (false, Proto::Y) => do_ymodem_receive(program_name, recv_cfg.quiet),
+        (false, Proto::Y) => do_ymodem_receive(program_name, recv_cfg.quiet, recv_cfg.verbosity),
         (true, Proto::Z) => {
             if files.is_empty() {
                 eprintln!("usage: {program_name} [options] file...");
@@ -188,56 +188,56 @@ fn main() {
     }
 }
 
-fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool) -> ! {
+fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool, quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(file), use_1k);
+    let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(file), use_1k, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(_bytes) => { eprintln!("\rComplete: {file}"); process::exit(0); }
+        Ok(_bytes) => { if !quiet { eprintln!("\rComplete: {file}"); } process::exit(0); }
         Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
     }
 }
 
-fn do_xmodem_receive(program_name: &str, dest: &str) -> ! {
+fn do_xmodem_receive(program_name: &str, dest: &str, quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true);
+    let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(_bytes) => { eprintln!("\rComplete: {dest}"); process::exit(0); }
+        Ok(_bytes) => { if !quiet { eprintln!("\rComplete: {dest}"); } process::exit(0); }
         Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
     }
 }
 
-fn do_ymodem_send(program_name: &str, files: &[String]) -> ! {
+fn do_ymodem_send(program_name: &str, files: &[String], quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
     let paths: Vec<&Path> = files.iter().map(|s| Path::new(s.as_str())).collect();
-    let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths);
+    let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(_bytes) => { eprintln!("\rComplete"); process::exit(0); }
+        Ok(_bytes) => { if !quiet { eprintln!("\rComplete"); } process::exit(0); }
         Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
     }
 }
 
-fn do_ymodem_receive(program_name: &str, quiet: bool) -> ! {
+fn do_ymodem_receive(program_name: &str, quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."));
+    let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."), quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
         Ok(files) => {

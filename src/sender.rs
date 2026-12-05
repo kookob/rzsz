@@ -5,9 +5,9 @@ use std::fs::{self, File};
 use std::io::{Read, Write, Seek, SeekFrom, BufReader};
 use std::os::unix::io::AsFd;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use crate::serial::reader::ModemReader;
+use crate::progress::{Progress, TransferDirection};
 use crate::zmodem::frame::*;
 use crate::zmodem::session::*;
 
@@ -53,68 +53,6 @@ impl SenderConfig {
     /// Returns true if verbose output should be shown (verbosity >= 1 and not quiet).
     pub fn is_verbose(&self) -> bool {
         self.verbosity > 0 && !self.quiet
-    }
-}
-
-/// Displays ZMODEM send progress on stderr.
-struct SendProgress {
-    started: Instant,
-    last_update: Instant,
-    displayed: u64,
-    file_size: u64,
-    quiet: bool,
-}
-
-impl SendProgress {
-    fn new(name: &str, file_size: u64, quiet: bool) -> Self {
-        if !quiet {
-            eprintln!("Sending: {}", name);
-        }
-        let now = Instant::now();
-        Self {
-            started: now,
-            last_update: now - Duration::from_millis(100),
-            displayed: 0,
-            file_size: file_size,
-            quiet,
-        }
-    }
-
-    fn update(&mut self, position: u64, force: bool) {
-        if self.quiet {
-            return;
-        }
-        let now = Instant::now();
-        if !force
-            && now.duration_since(self.last_update)
-                < Duration::from_millis(100)
-        {
-            return;
-        }
-
-        self.displayed = self.displayed.max(position);
-        let elapsed = now.duration_since(self.started).as_secs_f64();
-        let bps = if elapsed > 0.0 {
-            (self.displayed as f64 / elapsed) as u64
-        } else {
-            0
-        };
-        let _ = write!(
-            std::io::stderr(),
-            "\rBytes sent: {}/{}   B/s:{}\x1b[K",
-            self.displayed,
-            self.file_size,
-            bps
-        );
-        let _ = std::io::stderr().flush();
-        self.last_update = now;
-    }
-
-    fn finish(&mut self, position: u64) {
-        if !self.quiet {
-            self.update(position, true);
-            let _ = writeln!(std::io::stderr());
-        }
     }
 }
 
@@ -524,7 +462,7 @@ fn send_file_data<R: Read + AsFd, W: Write>(
     // re-establishes sync instead of streaming blindly into a receiver that
     // may still be discarding stale data and repeating its ZRPOS.
     let mut last_sync: Option<u64> = None;
-    let mut progress = SendProgress::new(display_name, file_size, config.quiet);
+    let mut progress = Progress::new(display_name, TransferDirection::Send, Some(file_size), config.quiet, config.verbosity);
 
     // Outer loop: handles ZRPOS resync by seeking and restarting data send
     'resync: loop {

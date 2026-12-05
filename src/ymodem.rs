@@ -25,6 +25,8 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     files: &[&Path],
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     let mut total_bytes: u64 = 0;
 
@@ -47,7 +49,7 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
         let use_crc = wait_for_crc(reader)?;
 
         // Send file data using XModem-1K blocks (skip handshake)
-        let bytes = xmodem::xmodem_send_blocks(reader, out, path, true, use_crc)?;
+        let bytes = xmodem::xmodem_send_blocks(reader, out, path, true, use_crc, quiet, verbosity)?;
         total_bytes += bytes;
     }
 
@@ -64,6 +66,8 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     output_dir: &Path,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<Vec<String>, io::Error> {
     let mut received_files = Vec::new();
 
@@ -141,7 +145,7 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
         out.flush()?;
 
         // Receive file data (skip initial C/NAK handshake)
-        let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true)?;
+        let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true, quiet, verbosity, (file_size > 0).then_some(file_size))?;
 
         // Truncate to actual file size if known (remove XModem padding)
         if file_size > 0 && bytes > file_size {

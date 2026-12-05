@@ -38,6 +38,15 @@ fn main() {
         .and_then(|a| a.rsplit('/').next())
         .unwrap_or("rsz");
 
+    let quiet = args.iter().skip(1).any(|a| {
+        a == "-q" || a == "--quiet"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('q'))
+    });
+    let verbosable = args.iter().skip(1).any(|a| {
+        a == "-v" || a == "--verbose"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('v'))
+    });
+
     // Detect protocol from argv[0]
     let protocol = match program_name {
         "rsb" | "lsb" | "sb" => "ymodem",
@@ -63,12 +72,13 @@ fn main() {
         let stdin_fd = stdin();
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
-        let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(&files[0]), use_1k);
+        let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(&files[0]), use_1k, quiet,
+                                               if verbosable {1} else {0});
         drop(out);
         drop(reader);
         drop(_guard);
         match result {
-            Ok(_bytes) => { eprintln!("\rComplete: {}", files[0]); }
+            Ok(_bytes) => { if !quiet { eprintln!("\rComplete: {}", files[0]); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -85,12 +95,13 @@ fn main() {
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
         let paths: Vec<&Path> = file_args.iter().map(|s| Path::new(s.as_str())).collect();
-        let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths);
+        let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths, quiet,
+                                               if verbosable {1} else {0});
         drop(out);
         drop(reader);
         drop(_guard);
         match result {
-            Ok(_bytes) => { eprintln!("\rComplete"); }
+            Ok(_bytes) => { if !quiet { eprintln!("\rComplete"); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);

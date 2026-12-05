@@ -5,92 +5,10 @@ use std::io::{self, Read, Write, BufReader};
 use std::fs::File;
 use std::os::unix::io::AsFd;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use crate::serial::reader::ModemReader;
+use crate::progress::{Progress, TransferDirection};
 use crate::zmodem::crc::update_crc16;
-
-/// Displays XMODEM/YMODEM transfer progress on stderr.
-struct TransferProgress {
-    started: Instant,
-    last_update: Instant,
-    // name: String,
-    direction: &'static str,
-    total: Option<u64>,
-    displayed: u64,
-    finished: bool,
-}
-
-impl TransferProgress {
-    fn new(name: &str, direction: &'static str, total: Option<u64>) -> Self {
-        eprintln!("{direction}: {name}");
-        let now = Instant::now();
-        Self {
-            started: now,
-            last_update: now - Duration::from_millis(100),
-            // name: name.to_string(),
-            direction,
-            total,
-            displayed: 0,
-            finished: false,
-        }
-    }
-
-    fn update(&mut self, bytes: u64, force: bool) {
-        let now = Instant::now();
-        if !force
-            && now.duration_since(self.last_update) < Duration::from_millis(100)
-        {
-            return;
-        }
-
-        self.displayed = bytes;
-        let elapsed = now.duration_since(self.started).as_secs_f64();
-        let bps = if elapsed > 0.0 {
-            (bytes as f64 / elapsed) as u64
-        } else {
-            0
-        };
-
-        match self.total {
-            Some(total) => {
-                let _ = write!(
-                    std::io::stderr(),
-                    "\rBytes {}: {}/{}   B/s: {} \x1b[K",
-                    if self.direction == "Sending" { "sent" } else { "received" },
-                    bytes,
-                    total,
-                    bps
-                );
-            }
-            None => {
-                let _ = write!(
-                    std::io::stderr(),
-                    "\rBytes {}: {}/-   B/s: {} \x1b[K",
-                    if self.direction == "Sending" { "sent" } else { "received" },
-                    bytes,
-                    bps
-                );
-            }
-        }
-        let _ = std::io::stderr().flush();
-        self.last_update = now;
-    }
-
-    fn finish(&mut self, bytes: u64) {
-        self.update(bytes, true);
-        let _ = writeln!(std::io::stderr());
-        self.finished = true;
-    }
-}
-
-impl Drop for TransferProgress {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = writeln!(std::io::stderr());
-        }
-    }
-}
 
 // Protocol bytes
 const SOH: u8 = 0x01;   // Start of 128-byte block
@@ -118,11 +36,13 @@ pub fn xmodem_send<R: Read + AsFd, W: Write>(
     out: &mut W,
     path: &Path,
     use_1k: bool,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     // Wait for NAK or 'C' from receiver
     let use_crc = wait_for_start(reader)?;
 
-    xmodem_send_blocks(reader, out, path, use_1k, use_crc)
+    xmodem_send_blocks(reader, out, path, use_1k, use_crc, quiet, verbosity)
 }
 
 /// Send file data as XModem blocks without performing the initial handshake.
@@ -135,6 +55,8 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
     path: &Path,
     use_1k: bool,
     use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     let file = File::open(path)?;
     let file_size = file.metadata()?.len();
@@ -148,7 +70,7 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    let mut progress = TransferProgress::new(&name, "Sending", Some(file_size));
+    let mut progress = Progress::new(&name, TransferDirection::Send, Some(file_size), quiet, verbosity);
 
     loop {
         // Fill buffer from file
@@ -189,13 +111,15 @@ pub fn xmodem_receive<R: Read + AsFd, W: Write>(
     out: &mut W,
     dest: &Path,
     use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     // Send NAK or 'C' to initiate transfer
     let start_byte = if use_crc { WANTCRC } else { NAK };
     out.write_all(&[start_byte])?;
     out.flush()?;
 
-    xmodem_receive_blocks(reader, out, dest, use_crc)
+    xmodem_receive_blocks(reader, out, dest, use_crc, quiet, verbosity, None)
 }
 
 /// Receive file data as XModem blocks without sending the initial C/NAK handshake.
@@ -207,6 +131,9 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     out: &mut W,
     dest: &Path,
     use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
+    total: Option<u64>,
 ) -> Result<u64, io::Error> {
     let mut file = File::create(dest)?;
     let mut sectnum: u8 = 1;
@@ -215,7 +142,7 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| dest.display().to_string());
-    let mut progress = TransferProgress::new(&name, "Receiving", None);
+    let mut progress = Progress::new(&name, TransferDirection::Receive, total, quiet, verbosity);
 
     loop {
         let first = match reader.read_byte(TIMEOUT_TENTHS) {

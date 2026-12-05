@@ -7,9 +7,9 @@ use std::io::{Read, Write, Seek, SeekFrom, BufWriter};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::AsFd;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use crate::serial::reader::ModemReader;
+use crate::progress::{Progress, TransferDirection};
 use crate::zmodem::frame::*;
 use crate::zmodem::session::*;
 
@@ -77,64 +77,6 @@ struct FileHeader {
 impl FileHeader {
     fn display(&self) -> String {
         String::from_utf8_lossy(&self.name).into_owned()
-    }
-}
-
-/// Displays ZMODEM receive progress on stderr.
-struct ReceiveProgress {
-    started: Instant,
-    last_update: Instant,
-    total: u64,
-    quiet: bool,
-}
-
-impl ReceiveProgress {
-    fn new(name: &str, total: u64, quiet: bool) -> Self {
-        if !quiet {
-            eprintln!("Receiving: {}", name);
-        }
-        let now = Instant::now();
-        Self {
-            started: now,
-            last_update: now - Duration::from_millis(100),
-            total,
-            quiet,
-        }
-    }
-
-    fn update(&mut self, position: u64, force: bool) {
-        if self.quiet {
-            return;
-        }
-        let now = Instant::now();
-        if !force
-            && now.duration_since(self.last_update)
-                < Duration::from_millis(100)
-        {
-            return;
-        }
-        let elapsed = now.duration_since(self.started).as_secs_f64();
-        let bps = if elapsed > 0.0 {
-            (position as f64 / elapsed) as u64
-        } else {
-            0
-        };
-        let _ = write!(
-            std::io::stderr(),
-            "\rBytes received: {}/{}   B/s:{}\x1b[K",
-            position,
-            self.total,
-            bps
-        );
-        let _ = std::io::stderr().flush();
-        self.last_update = now;
-    }
-
-    fn finish(&mut self, position: u64) {
-        if !self.quiet {
-            self.update(position, true);
-            let _ = writeln!(std::io::stderr());
-        }
     }
 }
 
@@ -502,8 +444,8 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
     let mut position = start_pos;
     let mut retries = 0u32;
     let mut data_buf = Vec::with_capacity(MAX_BLOCK);
-    let mut progress = ReceiveProgress::new(
-        &path.display().to_string(), expected_size, config.quiet);
+    let mut progress = Progress::new(
+        &path.display().to_string(), TransferDirection::Receive, Some(expected_size), config.quiet, config.verbosity);
 
     loop {
         // Wait for ZDATA header. Timeout, bad CRC or garbage is not fatal:

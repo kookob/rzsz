@@ -1,0 +1,130 @@
+//! Shared transfer progress reporting for XMODEM, YMODEM and ZMODEM.
+
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use crate::serial::StatusWriter;
+
+/// Direction of a file transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferDirection {
+    Send,
+    Receive,
+}
+
+impl TransferDirection {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Send => "Sending",
+            Self::Receive => "Receiving",
+        }
+    }
+
+    fn past_tense(self) -> &'static str {
+        match self {
+            Self::Send => "sent",
+            Self::Receive => "received",
+        }
+    }
+}
+
+/// Reports transfer progress to stderr.
+pub struct Progress {
+    started: Instant,
+    last_update: Instant,
+    displayed: u64,
+    direction: TransferDirection,
+    total: Option<u64>,
+    quiet: bool,
+    verbosity: u8,
+    status: StatusWriter,
+    finished: bool,
+}
+
+impl Progress {
+    pub fn new(
+        name: &str,
+        direction: TransferDirection,
+        total: Option<u64>,
+        quiet: bool,
+        verbosity: u8,
+    ) -> Self {
+        let mut status = StatusWriter::new();
+        if !quiet {
+            let _ = writeln!(status, "{}: {}", direction.title(), name);
+        }
+        let now = Instant::now();
+        Self {
+            started: now,
+            last_update: now - Duration::from_millis(100),
+            displayed: 0,
+            direction,
+            total,
+            quiet,
+            verbosity,
+            status,
+            finished: false,
+        }
+    }
+
+    pub fn update(&mut self, position: u64, force: bool) {
+        if self.quiet || (self.verbosity == 0) {
+            return;
+        }
+
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_update) < Duration::from_millis(100) {
+            return;
+        }
+
+        // Sending can resume/retransmit from an earlier position. Keep the
+        // displayed counter monotonic, as the previous ZMODEM sender did.
+        self.displayed = if self.direction == TransferDirection::Send {
+            self.displayed.max(position)
+        } else {
+            position
+        };
+
+        let elapsed = now.duration_since(self.started).as_secs_f64();
+        let bps = if elapsed > 0.0 {
+            (self.displayed as f64 / elapsed) as u64
+        } else {
+            0
+        };
+        let label = self.direction.past_tense();
+
+        match self.total {
+            Some(total) => {
+                let _ = write!(
+                    self.status,
+                    "\rBytes {}: {}/{}   B/s: {}\x1b[K",
+                    label, self.displayed, total, bps
+                );
+            }
+            None => {
+                let _ = write!(
+                    self.status,
+                    "\rBytes {}: {}   B/s: {}\x1b[K",
+                    label, self.displayed, bps
+                );
+            }
+        }
+        self.last_update = now;
+    }
+
+    pub fn finish(&mut self, position: u64) {
+        if !self.quiet {
+            self.update(position, true);
+            let _ = writeln!(self.status);
+        }
+        self.finished = true;
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        if !self.quiet && !self.finished {
+            let _ = writeln!(self.status);
+        }
+    }
+}
