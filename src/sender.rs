@@ -307,18 +307,7 @@ pub fn send_file<R: Read + AsFd, W: Write>(
                 FrameType::ZSkip => return Ok(0),
                 FrameType::ZRpos => {
                     let start_pos = recover_position(&hdr.hdr);
-                    let display_name = if let Some(name) = remote_name {
-                        name.to_string()
-                    } else if config.full_path {
-                        path.to_string_lossy().into_owned()
-                    } else {
-                        path.file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "unnamed".to_string())
-                    };
-                    let result = send_file_data(session, reader, out, path,
-                                                start_pos, file_size, &display_name, config);
-                    return result;
+                    return send_file_data(session, reader, out, path, start_pos, file_size, config);
                 }
                 FrameType::ZCrc => continue, // resume-mode CRC request, ignore
                 _ => continue, // unknown / stray frame — keep waiting
@@ -368,10 +357,8 @@ fn wait_ack<R: Read + AsFd, W: Write>(
     loop {
         match session.receive_header(reader) {
             Ok(hdr) => match hdr.frame_type {
-                FrameType::ZAck => {
-                    if recover_position(&hdr.hdr) == position {
-                        return Ok(RxEvent::Ack);
-                    }
+                FrameType::ZAck if recover_position(&hdr.hdr) == position => {
+                    return Ok(RxEvent::Ack);
                 }
                 FrameType::ZRpos => {
                     let pos = recover_position(&hdr.hdr);
@@ -448,7 +435,6 @@ fn send_file_data<R: Read + AsFd, W: Write>(
     path: &Path,
     start_pos: u64,
     file_size: u64,
-    display_name: &str,
     config: &SenderConfig,
 ) -> Result<u64, ZError> {
     let mut file = BufReader::new(File::open(path).map_err(ZError::Io)?);
@@ -462,7 +448,7 @@ fn send_file_data<R: Read + AsFd, W: Write>(
     // re-establishes sync instead of streaming blindly into a receiver that
     // may still be discarding stale data and repeating its ZRPOS.
     let mut last_sync: Option<u64> = None;
-    let mut progress = Progress::new(display_name, TransferDirection::Send, Some(file_size), config.quiet, config.verbosity);
+    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), config.quiet, config.verbosity);
 
     // Outer loop: handles ZRPOS resync by seeking and restarting data send
     'resync: loop {

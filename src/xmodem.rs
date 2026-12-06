@@ -66,11 +66,7 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
     let mut buf = vec![0x1Au8; block_size]; // Pad with SUB (^Z)
     let mut sectnum: u8 = 1;
     let mut bytes_sent: u64 = 0;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string());
-    let mut progress = Progress::new(&name, TransferDirection::Send, Some(file_size), quiet, verbosity);
+    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), quiet, verbosity);
 
     loop {
         // Fill buffer from file
@@ -95,6 +91,11 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
         match reader.read_byte(TIMEOUT_TENTHS) {
             Ok(ACK) => {
                 progress.finish(bytes_sent);
+                if bytes_sent > 0 && !quiet {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned())
+                                   .unwrap_or_else(|| path.display().to_string());
+                    eprintln!("\r{}: {bytes_sent} bytes sent", name);
+                }
                 return Ok(bytes_sent);
             }
             Ok(NAK) => continue,
@@ -138,11 +139,7 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     let mut file = File::create(dest)?;
     let mut sectnum: u8 = 1;
     let mut bytes_received: u64 = 0;
-    let name = dest
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| dest.display().to_string());
-    let mut progress = Progress::new(&name, TransferDirection::Receive, total, quiet, verbosity);
+    let mut progress = Progress::new(dest, TransferDirection::Receive, total, quiet, verbosity);
 
     loop {
         let first = match reader.read_byte(TIMEOUT_TENTHS) {
@@ -195,6 +192,11 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
         }
     }
 
+    if bytes_received > 0 && !quiet {
+        let name = dest.file_name().map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| dest.display().to_string());
+        eprintln!("\r{}: {bytes_received} bytes received", name);
+    }
     Ok(bytes_received)
 }
 

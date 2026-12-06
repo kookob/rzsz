@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::time::{Duration, Instant};
+use std::path::Path;
 
 use crate::serial::StatusWriter;
 
@@ -43,14 +44,15 @@ pub struct Progress {
 
 impl Progress {
     pub fn new(
-        name: &str,
+        path: &Path,
         direction: TransferDirection,
         total: Option<u64>,
         quiet: bool,
         verbosity: u8,
     ) -> Self {
         let mut status = StatusWriter::new();
-        if !quiet {
+        if !quiet && (verbosity > 0) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
             let _ = write!(status, "{}: {}\r\n", direction.title(), name);
         }
         let now = Instant::now();

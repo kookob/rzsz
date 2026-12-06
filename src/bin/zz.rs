@@ -197,7 +197,7 @@ fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool, quiet: bool, ver
     let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(file), use_1k, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(bytes) => { if !quiet { eprintln!("\r{file}: {bytes} bytes sent"); } process::exit(0); }
+        Ok(bytes) => { if !quiet { eprintln!("\rTotal 1 file(s): {bytes} bytes sent"); } process::exit(0); }
         Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
     }
 }
@@ -211,7 +211,7 @@ fn do_xmodem_receive(program_name: &str, dest: &str, quiet: bool, verbosity: u8)
     let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(bytes) => { if !quiet { eprintln!("\r{dest}: {bytes} bytes received"); } process::exit(0); }
+        Ok(bytes) => { if !quiet { eprintln!("\rTotal 1 file(s): {bytes} bytes received"); } process::exit(0); }
         Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
     }
 }
@@ -226,7 +226,7 @@ fn do_ymodem_send(program_name: &str, files: &[String], quiet: bool, verbosity: 
     let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(bytes) => { if !quiet { eprintln!("\r{} file(s): {bytes} bytes sent", paths.len()); } process::exit(0); }
+        Ok(bytes) => { if !quiet { eprintln!("\rTotal {} file(s): {bytes} bytes sent", paths.len()); } process::exit(0); }
         Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
     }
 }
@@ -242,8 +242,7 @@ fn do_ymodem_receive(program_name: &str, quiet: bool, verbosity: u8) -> ! {
     match result {
         Ok((files, total_bytes)) => {
             if !quiet {
-                for f in &files { eprintln!("\r{f}"); }
-                eprintln!("\r{} file(s): {total_bytes} bytes received", files.len());
+                eprintln!("\rTotal {} file(s): {total_bytes} bytes received", files.len());
             }
             process::exit(0);
         }
@@ -313,6 +312,9 @@ fn do_send(program_name: &str, files: &[String], config: &SenderConfig) -> ! {
         }
 
         let _ = sender::finish_session(&mut session, &mut reader, &mut out);
+        if !config.quiet && errors == 0 {
+            eprintln!("\rTotal {} file(s): {total_size} bytes sent", files.len());
+        }
         if errors > 0 { 1 } else { 0 }
     };
 
@@ -346,8 +348,7 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
                 let names: Vec<String> = files.clone();
                 drop(out); drop(reader); guard.take();
                 if !config.quiet {
-                    for f in &names { eprintln!("\r{f}"); }
-                    eprintln!("\r{} file(s): {total_bytes} bytes received", names.len());
+                    eprintln!("\rTotal {} file(s): {total_bytes} bytes received", names.len());
                 }
                 0
             }

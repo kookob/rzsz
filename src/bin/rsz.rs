@@ -18,7 +18,7 @@ fn print_usage(program_name: &str) {
     eprintln!("Send file(s) with X/Y/ZModem protocol.\n");
     eprintln!("Options:");
     eprintln!("  -v, --verbose       increase verbosity (repeatable)");
-    eprintln!("  -q, --quiet         quiet mode, suppress progress output");
+    eprintln!("  -q, --quiet         quiet mode");
     eprintln!("  -b, --binary        binary transfer mode");
     eprintln!("  -a, --ascii         ASCII transfer mode");
     eprintln!("  -e, --escape        escape all control characters");
@@ -78,7 +78,7 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(bytes) => { if !quiet { eprintln!("\r{}: {bytes} bytes sent", files[0]); } }
+            Ok(bytes) => { if !quiet { eprintln!("\rTotal 1 file(s): {bytes} bytes sent"); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -101,7 +101,7 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(bytes) => { if !quiet { eprintln!("\r{bytes} bytes sent"); } }
+            Ok(bytes) => { if !quiet { eprintln!("\rTotal {} file(s): {bytes} bytes sent", paths.len()); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -255,7 +255,9 @@ fn main() {
         }
 
         let _ = sender::finish_session(&mut session, &mut reader, &mut out);
-
+        if !config.quiet && errors == 0 {
+            eprintln!("\rTotal {} file(s): {total_size} bytes received", files.len());
+        }
         if errors > 0 { 1 } else { 0 }
     };
 

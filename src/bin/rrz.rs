@@ -18,7 +18,7 @@ fn print_usage(program_name: &str) {
     eprintln!("Receive file(s) with X/Y/ZModem protocol.\n");
     eprintln!("Options:");
     eprintln!("  -v, --verbose       increase verbosity (repeatable)");
-    eprintln!("  -q, --quiet         quiet mode, suppress progress output");
+    eprintln!("  -q, --quiet         quiet mode");
     eprintln!("  -b, --binary        binary receive mode");
     eprintln!("  -a, --ascii         ASCII receive mode");
     eprintln!("  -e, --escape        escape all control characters");
@@ -70,7 +70,7 @@ fn main() {
         drop(reader);
         drop(_guard);
         match result {
-            Ok(bytes) => { if !quiet { eprintln!("\r{dest}: {bytes} bytes received"); } }
+            Ok(bytes) => { if !quiet { eprintln!("\rTotal 1 file(s): {bytes} bytes received"); } }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -89,8 +89,7 @@ fn main() {
         match result {
             Ok((files, total_bytes)) => {
                 if !quiet {
-                    for f in &files { eprintln!("\r{f}"); }
-                    eprintln!("\r{} file(s): {total_bytes} bytes received", files.len());
+                    eprintln!("\rTotal {} file(s): {total_bytes} bytes received", files.len());
                 }
             }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
@@ -238,8 +237,7 @@ fn main() {
                 // Restore terminal before printing
                 guard.take();
                 if !config.quiet {
-                    for f in &names { eprintln!("{f}"); }
-                    eprintln!("{} file(s): {total_bytes} bytes received", names.len());
+                    eprintln!("\rTotal {} file(s): {total_bytes} bytes received", names.len());
                 }
                 0
             }
