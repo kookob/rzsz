@@ -91,7 +91,7 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
         match reader.read_byte(TIMEOUT_TENTHS) {
             Ok(ACK) => {
                 progress.finish(bytes_sent);
-                if bytes_sent > 0 && !quiet {
+                if bytes_sent > 0 && !quiet && verbosity > 0 {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned())
                                    .unwrap_or_else(|| path.display().to_string());
                     eprintln!("\r{}: {bytes_sent} bytes sent", name);
@@ -192,10 +192,10 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
         }
     }
 
-    if bytes_received > 0 && !quiet {
+    if bytes_received > 0 && !quiet && verbosity > 0 {
         let name = dest.file_name().map(|n| n.to_string_lossy().into_owned())
                                         .unwrap_or_else(|| dest.display().to_string());
-        eprintln!("\r{}: {bytes_received} bytes received", name);
+        eprintln!("\r{name}: {} bytes received", total.unwrap_or(bytes_received));
     }
     Ok(bytes_received)
 }

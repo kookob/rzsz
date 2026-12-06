@@ -79,37 +79,32 @@ impl Progress {
             return;
         }
 
-        // Sending can resume/retransmit from an earlier position. Keep the
-        // displayed counter monotonic, as the previous ZMODEM sender did.
-        self.displayed = if self.direction == TransferDirection::Send {
-            self.displayed.max(position)
-        } else {
-            position
-        };
+        self.displayed = position;
 
-        let elapsed = now.duration_since(self.started).as_secs_f64();
-        let bps = if elapsed > 0.0 {
-            (self.displayed as f64 / elapsed) as u64
-        } else {
-            0
-        };
+        let elapsed_ms = now.duration_since(self.started).as_millis() as u64;
+        let bps = (self.displayed * 1000).checked_div(elapsed_ms).unwrap_or(0);
         let label = self.direction.past_tense();
 
         match self.total {
             Some(total) => {
+                let displayed = self.displayed.min(total);
                 let _ = write!(
                     self.status,
-                    "\rBytes {}: {}/{} ({}%)  B/s: {}\x1b[K",
-                    label, self.displayed, total, (self.displayed * 100) / total, bps
+                    "\rBytes {}: {}/{} ({}%)  \x1b[K",
+                    label, displayed, total,
+                    (displayed * 100).checked_div(total).unwrap_or(100)
                 );
             }
             None => {
                 let _ = write!(
                     self.status,
-                    "\rBytes {}: {}   B/s: {}\x1b[K",
-                    label, self.displayed, bps
+                    "\rBytes {}: {}   \x1b[K",
+                    label, self.displayed
                 );
             }
+        }
+        if elapsed_ms >= 1000 {
+            let _ = write!(self.status, "B/s: {}", bps);
         }
         self.last_update = now;
     }

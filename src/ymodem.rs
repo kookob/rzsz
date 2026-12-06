@@ -147,12 +147,14 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
 
         // Receive file data (skip initial C/NAK handshake)
         let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true, quiet, verbosity, (file_size > 0).then_some(file_size))?;
-        total_bytes += bytes;
 
         // Truncate to actual file size if known (remove XModem padding)
         if file_size > 0 && bytes > file_size {
             let f = File::options().write(true).open(&dest)?;
             f.set_len(file_size)?;
+            total_bytes += file_size;
+        } else {
+            total_bytes += bytes;
         }
 
         received_files.push(file_name);

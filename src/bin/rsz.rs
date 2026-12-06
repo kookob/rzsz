@@ -242,7 +242,7 @@ fn main() {
                 files_left, bytes_left, None,
             ) {
                 Ok(bytes) => {
-                    if bytes > 0 && !config.quiet {
+                    if bytes > 0 && !config.quiet && config.verbosity > 0 {
                         eprintln!("\r{file_path}: {bytes} bytes sent");
                     }
                     bytes_left = bytes_left.saturating_sub(bytes);
@@ -256,7 +256,7 @@ fn main() {
 
         let _ = sender::finish_session(&mut session, &mut reader, &mut out);
         if !config.quiet && errors == 0 {
-            eprintln!("\rTotal {} file(s): {total_size} bytes received", files.len());
+            eprintln!("\rTotal {} file(s): {total_size} bytes sent", files.len());
         }
         if errors > 0 { 1 } else { 0 }
     };

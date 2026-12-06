@@ -290,7 +290,7 @@ fn do_send(program_name: &str, files: &[String], config: &SenderConfig) -> ! {
                 files_left, bytes_left, None,
             ) {
                 Ok(bytes) => {
-                    if bytes > 0 && !config.quiet {
+                    if bytes > 0 && !config.quiet && config.verbosity > 0 {
                         eprintln!("\r{file_path}: {bytes} bytes sent");
                     }
                     bytes_left = bytes_left.saturating_sub(bytes);
