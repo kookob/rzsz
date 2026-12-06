@@ -8,7 +8,8 @@
 # Usage:
 #   ./tests/interop.sh [RSZ] [RRZ] [LSZ] [LRZ]
 #
-# All arguments are optional; sensible defaults are used.
+# All arguments are optional. RSZ/RRZ default to target/release; LSZ/LRZ
+# (the C lrzsz reference) default to $LSZ/$LRZ, then lsz/lrz from PATH.
 
 set -euo pipefail
 
@@ -20,8 +21,11 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 RSZ="$(realpath "${1:-$PROJECT_DIR/target/release/rsz}" 2>/dev/null || echo "${1:-$PROJECT_DIR/target/release/rsz}")"
 RRZ="$(realpath "${2:-$PROJECT_DIR/target/release/rrz}" 2>/dev/null || echo "${2:-$PROJECT_DIR/target/release/rrz}")"
-LSZ="$(realpath "${3:-/data/code/opensource/lrzsz/src/lsz}" 2>/dev/null || echo "${3:-/data/code/opensource/lrzsz/src/lsz}")"
-LRZ="$(realpath "${4:-/data/code/opensource/lrzsz/src/lrz}" 2>/dev/null || echo "${4:-/data/code/opensource/lrzsz/src/lrz}")"
+# C lrzsz reference: argument, else $LSZ/$LRZ, else lsz/lrz from PATH.
+LSZ="${3:-${LSZ:-$(command -v lsz || echo lsz)}}"
+LRZ="${4:-${LRZ:-$(command -v lrz || echo lrz)}}"
+[[ -e "$LSZ" ]] && LSZ="$(realpath "$LSZ")"
+[[ -e "$LRZ" ]] && LRZ="$(realpath "$LRZ")"
 
 # Timeouts (seconds)
 TIMEOUT_SMALL=15
@@ -33,6 +37,14 @@ TIMEOUT_LARGE=30
 for bin in "$RSZ" "$RRZ" "$LSZ" "$LRZ"; do
     if [[ ! -x "$bin" ]]; then
         echo "ERROR: binary not found or not executable: $bin" >&2
+        exit 1
+    fi
+done
+# zz answers to lsz/lrz too: make sure the reference really is C lrzsz,
+# otherwise we would silently test zz against itself.
+for bin in "$LSZ" "$LRZ"; do
+    if ! "$bin" --version 2>&1 | grep -q lrzsz; then
+        echo "ERROR: $bin is not C lrzsz; pass its path as an argument or set LSZ/LRZ" >&2
         exit 1
     fi
 done
