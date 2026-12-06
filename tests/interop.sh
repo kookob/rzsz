@@ -20,8 +20,8 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 RSZ="$(realpath "${1:-$PROJECT_DIR/target/release/rsz}" 2>/dev/null || echo "${1:-$PROJECT_DIR/target/release/rsz}")"
 RRZ="$(realpath "${2:-$PROJECT_DIR/target/release/rrz}" 2>/dev/null || echo "${2:-$PROJECT_DIR/target/release/rrz}")"
-LSZ="$(realpath "${3:-/ob/code/opensource/lrzsz/src/lsz}" 2>/dev/null || echo "${3:-/ob/code/opensource/lrzsz/src/lsz}")"
-LRZ="$(realpath "${4:-/ob/code/opensource/lrzsz/src/lrz}" 2>/dev/null || echo "${4:-/ob/code/opensource/lrzsz/src/lrz}")"
+LSZ="$(realpath "${3:-/data/code/opensource/lrzsz/src/lsz}" 2>/dev/null || echo "${3:-/data/code/opensource/lrzsz/src/lsz}")"
+LRZ="$(realpath "${4:-/data/code/opensource/lrzsz/src/lrz}" 2>/dev/null || echo "${4:-/data/code/opensource/lrzsz/src/lrz}")"
 
 # Timeouts (seconds)
 TIMEOUT_SMALL=15

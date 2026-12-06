@@ -7,6 +7,7 @@ use std::os::unix::io::AsFd;
 use std::path::Path;
 
 use crate::serial::reader::ModemReader;
+use crate::serial::StatusWriter;
 use crate::zmodem::crc::update_crc16;
 
 // Protocol bytes
@@ -178,6 +179,12 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
         out.write_all(&[EOT])?;
         out.flush()?;
         if read_reply(reader, false)? == Reply::Ack {
+            // C lsz does vchar('\r') to stderr after every file (wcs(), even
+            // with -q, since syslog is on by default). On a pty that byte
+            // reaches the receiver: C lrb waits ~1 s for the line to go idle
+            // before asking for the next header (wcrxpn: READLINE_PF(1)),
+            // and the '\r' cuts that wait short.
+            let _ = StatusWriter::new().write_all(b"\r");
             return Ok(bytes_sent);
         }
     }
