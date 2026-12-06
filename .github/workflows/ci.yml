@@ -9,6 +9,41 @@ jobs:
       - run: cargo test --all
       - run: cargo clippy -- -D warnings
 
+  # zz against the original C lrzsz: FIFO tests (interop.sh) and pty tests
+  # the way a terminal emulator drives it (ptymatrix.sh).
+  interop:
+    runs-on: ubuntu-latest
+    env:
+      LRZSZ_VERSION: "0.12.20"
+      LRZSZ_SHA256: c28b36b14bddb014d9e9c97c52459852f97bd405f89113f30bee45ed92728ff1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v6
+        id: lrzsz
+        with:
+          path: ~/lrzsz
+          key: lrzsz-${{ env.LRZSZ_VERSION }}-${{ runner.os }}
+      - name: Build C lrzsz
+        if: steps.lrzsz.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o lrzsz.tar.gz "https://www.ohse.de/uwe/releases/lrzsz-$LRZSZ_VERSION.tar.gz"
+          echo "$LRZSZ_SHA256  lrzsz.tar.gz" | sha256sum -c -
+          tar xzf lrzsz.tar.gz
+          cd "lrzsz-$LRZSZ_VERSION"
+          # 1998 C: modern gcc needs these; CFLAGS must come from the environment.
+          CFLAGS="-O2 -std=gnu89 -Wno-implicit-function-declaration -Wno-implicit-int -Wno-incompatible-pointer-types -Wno-int-conversion" ./configure
+          make
+          mkdir -p ~/lrzsz
+          cp src/lsz src/lrz ~/lrzsz/
+      - run: |
+          echo "LSZ=$HOME/lrzsz/lsz" >> "$GITHUB_ENV"
+          echo "LRZ=$HOME/lrzsz/lrz" >> "$GITHUB_ENV"
+          "$HOME/lrzsz/lsz" --version
+      - run: cargo build --release
+      - run: bash tests/interop.sh
+      - run: bash tests/ptymatrix.sh
+
   build:
     runs-on: ubuntu-latest
     strategy:
