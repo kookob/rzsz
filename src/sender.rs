@@ -482,12 +482,19 @@ fn send_file_data<R: Read + AsFd, W: Write>(
             let blklen = sizer.current();
             let remaining = file_size.saturating_sub(position) as usize;
             let to_read = blklen.min(remaining);
-            if to_read == 0 {
-                break;
-            }
-
-            let n = file.get_mut().read(&mut buf[..to_read]).map_err(ZError::Io)?;
+            let n = if to_read == 0 {
+                0
+            } else {
+                file.get_mut().read(&mut buf[..to_read]).map_err(ZError::Io)?
+            };
             if n == 0 {
+                // Nothing (more) to send: empty file, ZRPOS at EOF, or the
+                // file shrank. Still close the ZDATA frame with an empty
+                // ZCRCE subpacket, as C lsz does (its do/while always sends
+                // one). A bare ZDATA header followed by ZEOF makes the
+                // receiver read ZEOF as data: C lrz then loops on ZRPOS.
+                let escape = session.escape_table.clone();
+                session.encoder.send_data(&[], FrameEnd::CrcE, &escape, out)?;
                 break;
             }
 
