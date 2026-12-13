@@ -9,6 +9,7 @@ use std::os::unix::io::AsFd;
 use std::path::{Path, PathBuf};
 
 use crate::serial::reader::ModemReader;
+use crate::progress::{Progress, TransferDirection};
 use crate::zmodem::frame::*;
 use crate::zmodem::session::*;
 
@@ -280,8 +281,9 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     config: &ReceiverConfig,
-) -> Result<Vec<String>, ZError> {
+) -> Result<(Vec<String>, u64), ZError> {
     let mut received_files = Vec::new();
+    let mut total_bytes: u64 = 0;
 
     // Startup burst: 5 back-to-back ZRINITs so the terminal emulator's
     // sz (spawned AFTER the user picks a file) sees one immediately
@@ -298,7 +300,7 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
         // Wait for ZFILE (empty data = ZFIN handshake done, session over)
         let header_data = try_zmodem(session, reader, out)?;
         if header_data.is_empty() {
-            break Ok(received_files);
+            break Ok((received_files, total_bytes));
         }
 
         let file_info = match parse_file_header(&header_data) {
@@ -312,7 +314,7 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
 
         // Batch-end marker: sender sends an empty filename to signal no more files.
         if file_info.name.is_empty() {
-            break Ok(received_files);
+            break Ok((received_files, total_bytes));
         }
 
         let name = Path::new(OsStr::from_bytes(&file_info.name));
@@ -353,20 +355,21 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
         // Receive file data
         match receive_file_data(session, reader, out, &file_path, start_pos, file_info.size, config) {
             Ok(bytes) => {
-                if bytes > 0 {
-                    let msg = format!("{}: {} bytes received\n", file_info.display(), bytes);
-                    let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+                if bytes > 0 && !config.quiet && config.verbosity > 0 {
+                    let name = file_path.to_string_lossy().into_owned();
+                    eprintln!("\r{}: {bytes} bytes received", name);
                 }
+                total_bytes += bytes;
                 received_files.push(file_info.display());
             }
             Err(ZError::Io(ref e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-                break Ok(received_files);
+                break Ok((received_files, total_bytes));
             }
             Err(ZError::Cancelled) => {
                 // User cancelled — send cancel and exit immediately
                 let _ = session.encoder.send_cancel(&mut *out);
                 eprintln!("error receiving {}: transfer cancelled", file_info.display());
-                break Ok(received_files);
+                break Ok((received_files, total_bytes));
             }
             Err(ZError::Io(e)) => {
                 // Local write failed (ZSKIP already sent); the sender may
@@ -387,7 +390,7 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
     out: &mut W,
     path: &Path,
     start_pos: u64,
-    _expected_size: u64,
+    expected_size: u64,
     config: &ReceiverConfig,
 ) -> Result<u64, ZError> {
     // --protect: skip if file exists
@@ -453,6 +456,7 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
     let mut position = start_pos;
     let mut retries = 0u32;
     let mut data_buf = Vec::with_capacity(MAX_BLOCK);
+    let mut progress = Progress::new(path, TransferDirection::Receive, Some(expected_size), config.quiet, config.verbosity);
 
     loop {
         // Wait for ZDATA header. Timeout, bad CRC or garbage is not fatal:
@@ -488,6 +492,7 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
                 let eof_pos = recover_position(&hdr.hdr);
                 if eof_pos == position {
                     writer.flush().map_err(ZError::Io)?;
+                    progress.finish(position);
                     return Ok(position - start_pos);
                 }
                 // Position mismatch on EOF — ignore and wait for more
@@ -495,6 +500,7 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
             }
             FrameType::ZFin => {
                 writer.flush().map_err(ZError::Io)?;
+                progress.finish(position);
                 return Ok(position - start_pos);
             }
             _ => {
@@ -524,6 +530,7 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
                 return Err(ZError::Io(e));
             }
             position += data_buf.len() as u64;
+            progress.update(position, false);
             retries = 0;
 
             match frame_end {

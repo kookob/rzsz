@@ -7,6 +7,7 @@ use std::os::unix::io::AsFd;
 use std::path::Path;
 
 use crate::serial::reader::ModemReader;
+use crate::progress::{Progress, TransferDirection};
 use crate::zmodem::frame::*;
 use crate::zmodem::session::*;
 
@@ -359,10 +360,8 @@ fn wait_ack<R: Read + AsFd, W: Write>(
     loop {
         match session.receive_header(reader) {
             Ok(hdr) => match hdr.frame_type {
-                FrameType::ZAck => {
-                    if recover_position(&hdr.hdr) == position {
-                        return Ok(RxEvent::Ack);
-                    }
+                FrameType::ZAck if recover_position(&hdr.hdr) == position => {
+                    return Ok(RxEvent::Ack);
                 }
                 FrameType::ZRpos => {
                     let pos = recover_position(&hdr.hdr);
@@ -452,6 +451,7 @@ fn send_file_data<R: Read + AsFd, W: Write>(
     // re-establishes sync instead of streaming blindly into a receiver that
     // may still be discarding stale data and repeating its ZRPOS.
     let mut last_sync: Option<u64> = None;
+    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), config.quiet, config.verbosity);
 
     // Outer loop: handles ZRPOS resync by seeking and restarting data send
     'resync: loop {
@@ -512,6 +512,7 @@ fn send_file_data<R: Read + AsFd, W: Write>(
             position += n as u64;
             bytes_sent += n as u64;
             sizer.record_success(n);
+            progress.update(position, false);
 
             if at_eof {
                 break;
@@ -561,6 +562,7 @@ fn send_file_data<R: Read + AsFd, W: Write>(
             match session.receive_header(reader) {
                 Ok(hdr) => match hdr.frame_type {
                     FrameType::ZrInit => {
+                        progress.finish(position);
                         return Ok(bytes_sent);
                     }
                     FrameType::ZRpos => {

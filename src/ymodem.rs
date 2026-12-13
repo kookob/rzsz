@@ -24,6 +24,8 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     files: &[&Path],
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     let mut total_bytes: u64 = 0;
     // Ctrl+C aborts only until the receiver's first 'C'/NAK.
@@ -49,7 +51,7 @@ pub fn ymodem_send<R: Read + AsFd, W: Write>(
         let use_crc = xmodem::wait_for_start(reader, false)?;
 
         // Send file data using XModem-1K blocks (skip handshake)
-        let bytes = xmodem::xmodem_send_blocks(reader, out, path, true, use_crc)?;
+        let bytes = xmodem::xmodem_send_blocks(reader, out, path, true, use_crc, quiet, verbosity)?;
         total_bytes += bytes;
     }
 
@@ -66,8 +68,11 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
     output_dir: &Path,
-) -> Result<Vec<String>, io::Error> {
+    quiet: bool,
+    verbosity: u8,
+) -> Result<(Vec<String>, u64), io::Error> {
     let mut received_files = Vec::new();
+    let mut total_bytes: u64 = 0;
 
     let mut errors = 0u32;
     // Ctrl+C aborts only until the sender's first block arrives.
@@ -168,18 +173,21 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
         out.flush()?;
 
         // Receive file data (skip initial C/NAK handshake)
-        let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true)?;
+        let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true, quiet, verbosity, (file_size > 0).then_some(file_size))?;
 
         // Truncate to actual file size if known (remove XModem padding)
         if file_size > 0 && bytes > file_size {
             let f = File::options().write(true).open(&dest)?;
             f.set_len(file_size)?;
+            total_bytes += file_size;
+        } else {
+            total_bytes += bytes;
         }
 
         received_files.push(file_name);
     }
 
-    Ok(received_files)
+    Ok((received_files, total_bytes))
 }
 
 fn build_ymodem_header(filename: &str, filesize: u64) -> Vec<u8> {

@@ -7,6 +7,7 @@ use std::os::unix::io::AsFd;
 use std::path::Path;
 
 use crate::serial::reader::ModemReader;
+use crate::progress::{Progress, TransferDirection};
 use crate::serial::StatusWriter;
 use crate::zmodem::crc::update_crc16;
 
@@ -132,11 +133,13 @@ pub fn xmodem_send<R: Read + AsFd, W: Write>(
     out: &mut W,
     path: &Path,
     use_1k: bool,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     // Wait for NAK or 'C' from receiver
     let use_crc = wait_for_start(reader, true)?;
 
-    xmodem_send_blocks(reader, out, path, use_1k, use_crc)
+    xmodem_send_blocks(reader, out, path, use_1k, use_crc, quiet, verbosity)
 }
 
 /// Send file data as XModem blocks without performing the initial handshake.
@@ -149,15 +152,18 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
     path: &Path,
     use_1k: bool,
     use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     let file = File::open(path)?;
-    let _file_size = file.metadata()?.len();
+    let file_size = file.metadata()?.len();
     let mut file = BufReader::new(file);
 
     let block_size: usize = if use_1k { 1024 } else { 128 };
     let mut buf = vec![0x1Au8; block_size]; // Pad with SUB (^Z)
     let mut sectnum: u8 = 1;
     let mut bytes_sent: u64 = 0;
+    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), quiet, verbosity);
 
     loop {
         // Fill buffer from file
@@ -171,6 +177,7 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
         send_block(reader, out, &buf, sectnum, use_crc)?;
 
         bytes_sent += n as u64;
+        progress.update(bytes_sent, false);
         sectnum = sectnum.wrapping_add(1);
     }
 
@@ -185,6 +192,12 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
             // before asking for the next header (wcrxpn: READLINE_PF(1)),
             // and the '\r' cuts that wait short.
             let _ = StatusWriter::new().write_all(b"\r");
+            progress.finish(bytes_sent);
+            if bytes_sent > 0 && !quiet && verbosity > 0 {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned())
+                               .unwrap_or_else(|| path.display().to_string());
+                eprintln!("\r{}: {bytes_sent} bytes sent", name);
+            }
             return Ok(bytes_sent);
         }
     }
@@ -198,13 +211,15 @@ pub fn xmodem_receive<R: Read + AsFd, W: Write>(
     out: &mut W,
     dest: &Path,
     use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
 ) -> Result<u64, io::Error> {
     // Send NAK or 'C' to initiate transfer
     let start_byte = if use_crc { WANTCRC } else { NAK };
     out.write_all(&[start_byte])?;
     out.flush()?;
 
-    receive_blocks(reader, out, dest, use_crc, true)
+    xmodem_receive_blocks(reader, out, dest, use_crc, quiet, verbosity, None)
 }
 
 /// Receive file data as XModem blocks without sending the initial C/NAK handshake.
@@ -216,8 +231,21 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     out: &mut W,
     dest: &Path,
     use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
+    total: Option<u64>,
 ) -> Result<u64, io::Error> {
-    receive_blocks(reader, out, dest, use_crc, false)
+    let progress = Progress::new(dest, TransferDirection::Receive, total, quiet, verbosity);
+    let result = receive_blocks(reader, out, dest, use_crc, false, progress);
+    match result {
+        Ok(bytes_received) if bytes_received > 0 && !quiet && verbosity > 0 => {
+            let name = dest.file_name().map(|n| n.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| dest.display().to_string());
+            eprintln!("\r{name}: {} bytes received", total.unwrap_or(bytes_received));
+        }
+        _ => {}
+    }
+    result
 }
 
 /// `abort_on_intr`: Ctrl+C aborts until the sender's first block arrives.
@@ -229,6 +257,7 @@ fn receive_blocks<R: Read + AsFd, W: Write>(
     dest: &Path,
     use_crc: bool,
     abort_on_intr: bool,
+    mut progress: Progress,
 ) -> Result<u64, io::Error> {
     let mut file: Option<File> = None;
     let mut sectnum: u8 = 1;
@@ -261,6 +290,7 @@ fn receive_blocks<R: Read + AsFd, W: Write>(
                     Ok(BlockResult::Data(data)) => {
                         file.write_all(&data)?;
                         bytes_received += data.len() as u64;
+                        progress.update(bytes_received, false);
                         sectnum = sectnum.wrapping_add(1);
                         out.write_all(&[ACK])?;
                         out.flush()?;
@@ -282,6 +312,7 @@ fn receive_blocks<R: Read + AsFd, W: Write>(
                 // EOT (wait_block_start returns nothing else)
                 out.write_all(&[ACK])?;
                 out.flush()?;
+                progress.finish(bytes_received);
                 break;
             }
         }
