@@ -18,7 +18,7 @@ fn print_usage(program_name: &str) {
     eprintln!("Send file(s) with X/Y/ZModem protocol.\n");
     eprintln!("Options:");
     eprintln!("  -v, --verbose       increase verbosity (repeatable)");
-    eprintln!("  -q, --quiet         quiet mode, suppress progress output");
+    eprintln!("  -q, --quiet         quiet mode");
     eprintln!("  -b, --binary        binary transfer mode");
     eprintln!("  -a, --ascii         ASCII transfer mode");
     eprintln!("  -e, --escape        escape all control characters");
@@ -37,6 +37,15 @@ fn main() {
         .first()
         .and_then(|a| a.rsplit('/').next())
         .unwrap_or("rsz");
+
+    let quiet = args.iter().skip(1).any(|a| {
+        a == "-q" || a == "--quiet"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('q'))
+    });
+    let verbosable = args.iter().skip(1).any(|a| {
+        a == "-v" || a == "--verbose"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('v'))
+    });
 
     // Detect protocol from argv[0]
     let protocol = match program_name {
@@ -63,12 +72,20 @@ fn main() {
         let stdin_fd = stdin();
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
-        let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(&files[0]), use_1k);
+        let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(&files[0]), use_1k, quiet,
+                                               if verbosable {1} else {0});
         drop(out);
         drop(reader);
         drop(_guard);
         match result {
-            Ok(bytes) => { eprintln!("\r{}: {} bytes sent", files[0], bytes); }
+            Ok(bytes) => {
+                if !quiet {
+                    if !verbosable {
+                        eprintln!("\rsent: {}", files[0]);
+                    }
+                    eprintln!("\rTotal 1 file(s): {bytes} bytes sent");
+                }
+            }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -85,12 +102,20 @@ fn main() {
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
         let paths: Vec<&Path> = file_args.iter().map(|s| Path::new(s.as_str())).collect();
-        let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths);
+        let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths, quiet,
+                                               if verbosable {1} else {0});
         drop(out);
         drop(reader);
         drop(_guard);
         match result {
-            Ok(bytes) => { eprintln!("\r{} bytes sent", bytes); }
+            Ok(bytes) => {
+                if !quiet {
+                    if !verbosable {
+                        for path in &paths { eprintln!("\rsent: {}", path.display()); }
+                    }
+                    eprintln!("\rTotal {} file(s): {bytes} bytes sent", paths.len());
+                }
+            }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -231,8 +256,8 @@ fn main() {
                 files_left, bytes_left, None,
             ) {
                 Ok(bytes) => {
-                    if bytes > 0 && !config.quiet {
-                        eprintln!("\r{}: {} bytes sent", file_path, bytes);
+                    if bytes > 0 && !config.quiet && config.verbosity > 0 {
+                        eprintln!("\r{file_path}: {bytes} bytes sent");
                     }
                     bytes_left = bytes_left.saturating_sub(bytes);
                 }
@@ -244,7 +269,12 @@ fn main() {
         }
 
         let _ = sender::finish_session(&mut session, &mut reader, &mut out);
-
+        if !config.quiet && errors == 0 {
+            if config.verbosity == 0 {
+                for f in &files { eprintln!("\rsent: {f}"); }
+            }
+            eprintln!("\rTotal {} file(s): {total_size} bytes sent", files.len());
+        }
         if errors > 0 { 1 } else { 0 }
     };
 

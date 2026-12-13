@@ -18,7 +18,7 @@ fn print_usage(program_name: &str) {
     eprintln!("Receive file(s) with X/Y/ZModem protocol.\n");
     eprintln!("Options:");
     eprintln!("  -v, --verbose       increase verbosity (repeatable)");
-    eprintln!("  -q, --quiet         quiet mode, suppress progress output");
+    eprintln!("  -q, --quiet         quiet mode");
     eprintln!("  -b, --binary        binary receive mode");
     eprintln!("  -a, --ascii         ASCII receive mode");
     eprintln!("  -e, --escape        escape all control characters");
@@ -39,6 +39,16 @@ fn main() {
         .and_then(|a| a.rsplit('/').next())
         .unwrap_or("rrz");
 
+    let quiet = args.iter().skip(1).any(|a| {
+        a == "-q" || a == "--quiet"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('q'))
+    });
+
+    let verbosable = args.iter().skip(1).any(|a| {
+        a == "-v" || a == "--verbose"
+            || (a.starts_with('-') && !a.starts_with("--") && a.contains('v'))
+    });
+
     // Detect protocol from argv[0]
     let protocol = match program_name {
         "rrb" | "lrb" | "rb" => "ymodem",
@@ -48,18 +58,26 @@ fn main() {
 
     if protocol == "xmodem" {
         // XModem receive: needs a destination filename argument
-        let dest = args.get(1).map(|s| s.as_str()).unwrap_or("xmodem.out");
+        let dest = args.iter().skip(1).find(|s| !s.starts_with('-')).map(|s| s.as_str()).unwrap_or("xmodem.out");
         let _guard = TerminalGuard::new(0).ok();
         if let Some(ref guard) = _guard { let _ = guard.set_raw(); }
         let stdin_fd = stdin();
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
-        let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true);
+        let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true, quiet,
+                                                  if verbosable {1} else {0});
         drop(out);
         drop(reader);
         drop(_guard);
         match result {
-            Ok(bytes) => { eprintln!("\r{dest}: {bytes} bytes received"); }
+            Ok(bytes) => {
+                if !quiet {
+                    if !verbosable {
+                        eprintln!("\rreceived: {dest}");
+                    }
+                    eprintln!("\rTotal 1 file(s): {bytes} bytes received");
+                }
+            }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
         }
         process::exit(0);
@@ -74,14 +92,18 @@ fn main() {
         let stdin_fd = stdin();
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
-        let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."));
+        let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."), quiet,
+                                                  if verbosable {1} else {0});
         drop(out);
         drop(reader);
         drop(_guard);
         match result {
-            Ok(files) => {
+            Ok((files, total_bytes)) => {
                 if !quiet {
-                    for f in &files { eprintln!("\rreceived: {f}"); }
+                    if !verbosable {
+                        for f in &files { eprintln!("\rreceived: {f}"); }
+                    }
+                    eprintln!("\rTotal {} file(s): {total_bytes} bytes received", files.len());
                 }
             }
             Err(e) => { eprintln!("\r{program_name}: {e}"); process::exit(1); }
@@ -221,7 +243,7 @@ fn main() {
         }
 
         exit_code = match receiver::receive_files(&mut session, &mut reader, &mut out, &config) {
-            Ok(ref files) => {
+            Ok((ref files, total_bytes)) => {
                 // Store file list, will print after terminal restore
                 let names: Vec<String> = files.clone();
                 drop(out);
@@ -229,9 +251,12 @@ fn main() {
                 // Restore terminal before printing
                 guard.take();
                 if !config.quiet {
-                    for f in &names {
-                        eprintln!("received: {f}");
+                    if config.verbosity == 0 {
+                        for f in &names {
+                            eprintln!("\rreceived: {f}");
+                        }
                     }
+                    eprintln!("\rTotal {} file(s): {total_bytes} bytes received", names.len());
                 }
                 0
             }

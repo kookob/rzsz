@@ -163,20 +163,20 @@ fn main() {
                 eprintln!("usage: {program_name} [options] file");
                 process::exit(1);
             }
-            do_xmodem_send(program_name, &files[0], xmodem_1k);
+            do_xmodem_send(program_name, &files[0], xmodem_1k, send_cfg.quiet, send_cfg.verbosity);
         }
         (false, Proto::X) => {
             let dest = files.first().cloned().unwrap_or_else(|| "xmodem.out".to_string());
-            do_xmodem_receive(program_name, &dest);
+            do_xmodem_receive(program_name, &dest, recv_cfg.quiet, recv_cfg.verbosity);
         }
         (true, Proto::Y) => {
             if files.is_empty() {
                 eprintln!("usage: {program_name} [options] file...");
                 process::exit(1);
             }
-            do_ymodem_send(program_name, &files);
+            do_ymodem_send(program_name, &files, send_cfg.quiet, send_cfg.verbosity);
         }
-        (false, Proto::Y) => do_ymodem_receive(program_name, recv_cfg.quiet),
+        (false, Proto::Y) => do_ymodem_receive(program_name, recv_cfg.quiet, recv_cfg.verbosity),
         (true, Proto::Z) => {
             if files.is_empty() {
                 eprintln!("usage: {program_name} [options] file...");
@@ -217,61 +217,88 @@ fn xy_fail(program_name: &str, e: &std::io::Error, proto: &str) -> ! {
     process::exit(1);
 }
 
-fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool) -> ! {
+fn do_xmodem_send(program_name: &str, file: &str, use_1k: bool, quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(file), use_1k);
+    let result = rzsz::xmodem::xmodem_send(&mut reader, &mut out, Path::new(file), use_1k, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(bytes) => { eprintln!("\r{file}: {bytes} bytes sent"); process::exit(0); }
+        Ok(bytes) => {
+            if !quiet {
+                if verbosity == 0 {
+                    eprintln!("\rsent: {file}");
+                }
+                eprintln!("\rTotal 1 file(s): {bytes} bytes sent");
+            }
+            process::exit(0);
+       }
         Err(e) => xy_fail(program_name, &e, "XModem"),
     }
 }
 
-fn do_xmodem_receive(program_name: &str, dest: &str) -> ! {
+fn do_xmodem_receive(program_name: &str, dest: &str, quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true);
+    let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(bytes) => { eprintln!("\r{dest}: {bytes} bytes received"); process::exit(0); }
+        Ok(bytes) => {
+            if !quiet {
+                if verbosity == 0 {
+                    eprintln!("\rreceived: {dest}");
+                }
+                eprintln!("\rTotal 1 file(s): {bytes} bytes received");
+            }
+            process::exit(0);
+        }
         Err(e) => xy_fail(program_name, &e, "XModem"),
     }
 }
 
-fn do_ymodem_send(program_name: &str, files: &[String]) -> ! {
+fn do_ymodem_send(program_name: &str, files: &[String], quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
     let paths: Vec<&Path> = files.iter().map(|s| Path::new(s.as_str())).collect();
-    let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths);
+    let result = rzsz::ymodem::ymodem_send(&mut reader, &mut out, &paths, quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(bytes) => { eprintln!("\r{bytes} bytes sent"); process::exit(0); }
+        Ok(bytes) => {
+            if !quiet {
+                if verbosity == 0 {
+                    for path in &paths { eprintln!("\rsent: {}", path.display()); }
+                }
+                eprintln!("\rTotal {} file(s): {bytes} bytes sent", paths.len());
+            }
+            process::exit(0);
+        }
         Err(e) => xy_fail(program_name, &e, "YModem"),
     }
 }
 
-fn do_ymodem_receive(program_name: &str, quiet: bool) -> ! {
+fn do_ymodem_receive(program_name: &str, quiet: bool, verbosity: u8) -> ! {
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."));
+    let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."), quiet, verbosity);
     drop(out); drop(reader); drop(guard);
     match result {
-        Ok(files) => {
+        Ok((files, total_bytes)) => {
             if !quiet {
-                for f in &files { eprintln!("\rreceived: {f}"); }
+                if verbosity == 0 {
+                    for f in &files { eprintln!("\rreceived: {f}"); }
+                }
+                eprintln!("\rTotal {} file(s): {total_bytes} bytes received", files.len());
             }
             process::exit(0);
         }
@@ -319,7 +346,7 @@ fn do_send(program_name: &str, files: &[String], config: &SenderConfig) -> ! {
                 files_left, bytes_left, None,
             ) {
                 Ok(bytes) => {
-                    if bytes > 0 && !config.quiet {
+                    if bytes > 0 && !config.quiet && config.verbosity > 0 {
                         eprintln!("\r{file_path}: {bytes} bytes sent");
                     }
                     bytes_left = bytes_left.saturating_sub(bytes);
@@ -341,6 +368,12 @@ fn do_send(program_name: &str, files: &[String], config: &SenderConfig) -> ! {
         }
 
         let _ = sender::finish_session(&mut session, &mut reader, &mut out);
+        if !config.quiet && errors == 0 {
+            if config.verbosity == 0 {
+                for f in files { eprintln!("\rsent: {f}") }
+            }
+            eprintln!("\rTotal {} file(s): {total_size} bytes sent", files.len());
+        }
         if errors > 0 { 1 } else { 0 }
     };
 
@@ -370,11 +403,14 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
         }
 
         exit_code = match receiver::receive_files(&mut session, &mut reader, &mut out, config) {
-            Ok(ref files) => {
+            Ok((ref files, total_bytes)) => {
                 let names: Vec<String> = files.clone();
                 drop(out); drop(reader); guard.take();
                 if !config.quiet {
-                    for f in &names { eprintln!("received: {f}"); }
+                    if config.verbosity == 0 {
+                        for f in &names { eprintln!("\rreceived: {f}"); }
+                    }
+                    eprintln!("\rTotal {} file(s): {total_bytes} bytes received", names.len());
                 }
                 0
             }
