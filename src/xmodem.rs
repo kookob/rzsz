@@ -163,7 +163,7 @@ pub fn xmodem_send_blocks<R: Read + AsFd, W: Write>(
     let mut buf = vec![0x1Au8; block_size]; // Pad with SUB (^Z)
     let mut sectnum: u8 = 1;
     let mut bytes_sent: u64 = 0;
-    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), quiet, verbosity);
+    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), 0, quiet, verbosity);
 
     loop {
         // Fill buffer from file
@@ -219,13 +219,17 @@ pub fn xmodem_receive<R: Read + AsFd, W: Write>(
     out.write_all(&[start_byte])?;
     out.flush()?;
 
-    xmodem_receive_blocks(reader, out, dest, use_crc, quiet, verbosity, None)
+    // Ctrl+C still aborts here: nothing has arrived yet (see receive_blocks).
+    let progress = Progress::new(dest, TransferDirection::Receive, None, 0, quiet, verbosity);
+    let result = receive_blocks(reader, out, dest, use_crc, true, progress);
+    report_received(dest, None, quiet, verbosity, &result);
+    result
 }
 
 /// Receive file data as XModem blocks without sending the initial C/NAK handshake.
 ///
 /// The caller is responsible for sending the start signal before calling this
-/// function.
+/// function. `total` is the size the sender announced (YModem header), if any.
 pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     reader: &mut ModemReader<R>,
     out: &mut W,
@@ -235,17 +239,29 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     verbosity: u8,
     total: Option<u64>,
 ) -> Result<u64, io::Error> {
-    let progress = Progress::new(dest, TransferDirection::Receive, total, quiet, verbosity);
+    let progress = Progress::new(dest, TransferDirection::Receive, total, 0, quiet, verbosity);
     let result = receive_blocks(reader, out, dest, use_crc, false, progress);
-    match result {
-        Ok(bytes_received) if bytes_received > 0 && !quiet && verbosity > 0 => {
-            let name = dest.file_name().map(|n| n.to_string_lossy().into_owned())
-                                            .unwrap_or_else(|| dest.display().to_string());
-            eprintln!("\r{name}: {} bytes received", total.unwrap_or(bytes_received));
-        }
-        _ => {}
-    }
+    report_received(dest, total, quiet, verbosity, &result);
     result
+}
+
+/// `-v` per-file line. The last block is padded to the block size, so
+/// with an announced size report that (or less if the file came up short).
+fn report_received(
+    dest: &Path,
+    total: Option<u64>,
+    quiet: bool,
+    verbosity: u8,
+    result: &Result<u64, io::Error>,
+) {
+    if let Ok(bytes_received) = *result {
+        if bytes_received > 0 && !quiet && verbosity > 0 {
+            let name = dest.file_name().map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| dest.display().to_string());
+            let bytes = total.map_or(bytes_received, |t| t.min(bytes_received));
+            eprintln!("\r{name}: {bytes} bytes received");
+        }
+    }
 }
 
 /// `abort_on_intr`: Ctrl+C aborts until the sender's first block arrives.

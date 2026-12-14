@@ -33,6 +33,7 @@ src/
 ├── receiver.rs         # ZModem receive: ZRINIT negotiation, ackbibi, resume
 ├── xmodem.rs           # XModem: 128B/1K blocks, CRC-16/checksum
 ├── ymodem.rs           # YModem: batch transfer, file headers, path sanitization
+├── progress.rs         # -v progress line on stderr (bytes, %, B/s excluding resumed offset)
 ├── zmodem/
 │   ├── frame.rs        # FrameEncoder, FrameType enum (20 types), protocol constants
 │   ├── crc.rs          # CRC-16/CRC-32 lookup tables

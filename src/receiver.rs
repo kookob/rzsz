@@ -356,8 +356,7 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
         match receive_file_data(session, reader, out, &file_path, start_pos, file_info.size, config) {
             Ok(bytes) => {
                 if bytes > 0 && !config.quiet && config.verbosity > 0 {
-                    let name = file_path.to_string_lossy().into_owned();
-                    eprintln!("\r{}: {bytes} bytes received", name);
+                    eprintln!("\r{}: {bytes} bytes received", file_info.display());
                 }
                 total_bytes += bytes;
                 received_files.push(file_info.display());
@@ -456,7 +455,9 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
     let mut position = start_pos;
     let mut retries = 0u32;
     let mut data_buf = Vec::with_capacity(MAX_BLOCK);
-    let mut progress = Progress::new(path, TransferDirection::Receive, Some(expected_size), config.quiet, config.verbosity);
+    let mut progress = Progress::new(
+        path, TransferDirection::Receive, Some(expected_size), start_pos, config.quiet, config.verbosity,
+    );
 
     loop {
         // Wait for ZDATA header. Timeout, bad CRC or garbage is not fatal:

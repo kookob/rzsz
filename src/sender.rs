@@ -444,14 +444,15 @@ fn send_file_data<R: Read + AsFd, W: Write>(
     let mut sizer = BlockSizer::new(config.max_block.min(session.max_block_size));
     let mut buf = vec![0u8; MAX_BLOCK];
     let mut position = start_pos;
-    let mut bytes_sent: u64 = 0;
     let mut retries = 0u32;
     // Offset of the last ZRPOS (C lsz: Lastsync). The first block sent from
     // there goes out as ZCRCW and we wait for its ZACK: one round trip that
     // re-establishes sync instead of streaming blindly into a receiver that
     // may still be discarding stale data and repeating its ZRPOS.
     let mut last_sync: Option<u64> = None;
-    let mut progress = Progress::new(path, TransferDirection::Send, Some(file_size), config.quiet, config.verbosity);
+    let mut progress = Progress::new(
+        path, TransferDirection::Send, Some(file_size), start_pos, config.quiet, config.verbosity,
+    );
 
     // Outer loop: handles ZRPOS resync by seeking and restarting data send
     'resync: loop {
@@ -510,7 +511,6 @@ fn send_file_data<R: Read + AsFd, W: Write>(
             let escape = session.escape_table.clone();
             session.encoder.send_data(&buf[..n], frame_end, &escape, out)?;
             position += n as u64;
-            bytes_sent += n as u64;
             sizer.record_success(n);
             progress.update(position, false);
 
@@ -563,7 +563,9 @@ fn send_file_data<R: Read + AsFd, W: Write>(
                 Ok(hdr) => match hdr.frame_type {
                     FrameType::ZrInit => {
                         progress.finish(position);
-                        return Ok(bytes_sent);
+                        // Bytes this session moved, like the receiver reports:
+                        // no resumed prefix, no ZRPOS retransmissions.
+                        return Ok(position - start_pos);
                     }
                     FrameType::ZRpos => {
                         let new_pos = recover_position(&hdr.hdr);

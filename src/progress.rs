@@ -34,6 +34,8 @@ pub struct Progress {
     started: Instant,
     last_update: Instant,
     displayed: u64,
+    /// Offset the transfer started at (ZModem resume): not counted in B/s.
+    start: u64,
     direction: TransferDirection,
     total: Option<u64>,
     quiet: bool,
@@ -47,6 +49,7 @@ impl Progress {
         path: &Path,
         direction: TransferDirection,
         total: Option<u64>,
+        start: u64,
         quiet: bool,
         verbosity: u8,
     ) -> Self {
@@ -59,7 +62,8 @@ impl Progress {
         Self {
             started: now,
             last_update: now - Duration::from_millis(100),
-            displayed: 0,
+            displayed: start,
+            start,
             direction,
             total,
             quiet,
@@ -82,7 +86,9 @@ impl Progress {
         self.displayed = position;
 
         let elapsed_ms = now.duration_since(self.started).as_millis() as u64;
-        let bps = (self.displayed * 1000).checked_div(elapsed_ms).unwrap_or(0);
+        let bps = (self.displayed.saturating_sub(self.start) * 1000)
+            .checked_div(elapsed_ms)
+            .unwrap_or(0);
         let label = self.direction.past_tense();
 
         match self.total {

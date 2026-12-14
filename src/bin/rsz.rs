@@ -248,6 +248,7 @@ fn main() {
         // Send each file
         let mut errors = 0;
         let mut bytes_left = total_size;
+        let mut bytes_sent: u64 = 0; // this session: no resumed prefix
         for (idx, file_path) in files.iter().enumerate() {
             let files_left = files.len() - idx;
             let path = Path::new(file_path);
@@ -260,6 +261,7 @@ fn main() {
                         eprintln!("\r{file_path}: {bytes} bytes sent");
                     }
                     bytes_left = bytes_left.saturating_sub(bytes);
+                    bytes_sent += bytes;
                 }
                 Err(e) => {
                     eprintln!("\r{program_name}: {file_path}: {e}");
@@ -273,7 +275,7 @@ fn main() {
             if config.verbosity == 0 {
                 for f in &files { eprintln!("\rsent: {f}"); }
             }
-            eprintln!("\rTotal {} file(s): {total_size} bytes sent", files.len());
+            eprintln!("\rTotal {} file(s): {bytes_sent} bytes sent", files.len());
         }
         if errors > 0 { 1 } else { 0 }
     };
