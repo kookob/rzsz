@@ -6,6 +6,11 @@ pumps bytes between the pty master and the terminal program, like Xshell /
 SecureCRT do. CORRUPT=N flips one byte every N bytes of the data stream
 (after the first 64KB) to exercise ZRPOS resync on both sides.
 
+Also reported, to catch anything that leaks into the protocol line:
+  zrpos=N             ZRPOS headers the receiver sent (1 per file when clean)
+  progress_on_line=N  -v progress text ("Bytes sent: ...") the remote wrote
+                      onto the pty, i.e. into the data stream
+
 usage: ptytest.py up|down REMOTE_BIN TERM_BIN FILE [timeout]
   up   : remote runs REMOTE_BIN (rz), terminal runs TERM_BIN FILE (sz)
   down : remote runs REMOTE_BIN FILE (sz), terminal runs TERM_BIN (rz)
@@ -37,10 +42,26 @@ term_err = open(os.path.join(work, "term.err"), "wb")
 term = subprocess.Popen(term_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                         stderr=term_err, cwd=term_cwd, bufsize=0)
 
-stats = {"m2t": 0, "t2m": 0, "corrupted": 0}
+stats = {"m2t": 0, "t2m": 0, "corrupted": 0, "zrpos": 0, "progress": 0}
 stop = False
 CORRUPT = int(os.environ.get("CORRUPT", "0"))
 data_dir = "t2m" if mode == "up" else "m2t"
+ack_dir = "m2t" if mode == "up" else "t2m"   # receiver -> sender
+ZRPOS_HDR = b"**\x18B09"                    # hex header, type 9 (lrz and zz)
+PROGRESS = (b"Bytes sent: ", b"Bytes received: ")
+tails = {"m2t": b"", "t2m": b""}
+
+
+def scan(data, direction):
+    """Count markers, also across read boundaries (keep a short tail)."""
+    buf = tails[direction] + data
+    keep = 16
+    if direction == ack_dir:
+        stats["zrpos"] += buf.count(ZRPOS_HDR) - tails[direction].count(ZRPOS_HDR)
+    if direction == "m2t":
+        old = tails[direction]
+        stats["progress"] += sum(buf.count(p) - old.count(p) for p in PROGRESS)
+    tails[direction] = buf[-keep:]
 
 
 def maybe_corrupt(data, direction):
@@ -68,6 +89,7 @@ def master_to_term():
         if not data:
             break
         stats["m2t"] += len(data)
+        scan(data, "m2t")
         try:
             term.stdin.write(maybe_corrupt(data, "m2t"))
         except (BrokenPipeError, ValueError):
@@ -80,6 +102,7 @@ def term_to_master():
         if not data:
             break
         stats["t2m"] += len(data)
+        scan(data, "t2m")
         os.write(master, maybe_corrupt(data, "t2m"))
 
 
@@ -112,6 +135,7 @@ print("mode=%s remote=%s term=%s file=%r size=%d" % (
     name.encode("utf-8", "surrogateescape"), os.path.getsize(path)))
 print("time=%.2fs remote->term=%d term->remote=%d corrupted=%d rc term=%s remote=%s" % (
     dt, stats["m2t"], stats["t2m"], stats["corrupted"], term.returncode, remote.returncode))
+print("zrpos=%d progress_on_line=%d" % (stats["zrpos"], stats["progress"]))
 if os.path.exists(got):
     ok = sha(got) == sha(path)
     print("RESULT:", "MATCH" if ok else "MISMATCH size=%d" % os.path.getsize(got))

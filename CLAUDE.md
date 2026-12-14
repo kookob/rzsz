@@ -13,7 +13,7 @@ cargo build                    # dev build
 cargo build --release          # optimized (opt-level=s, LTO, strip, panic=abort)
 cargo test                     # unit tests
 bash tests/interop.sh          # interop tests vs C lrzsz (LSZ/LRZ env or lsz/lrz in PATH)
-bash tests/ptymatrix.sh        # zz <-> C lrzsz on a pty: Z/YModem both ways + fault injection
+bash tests/ptymatrix.sh        # zz <-> C lrzsz on a pty: Z/YModem both ways, fault injection, -v leak check
 CORRUPT=3000000 python3 tests/ptytest.py up rz /path/to/lsz big.bin   # pty + fault injection (resync)
 
 # static musl build
