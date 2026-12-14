@@ -285,6 +285,11 @@ run_test "rsz->lrz multi (small+medium)" "$RSZ" "-q" "$LRZ" "-q -y" "$TIMEOUT_LA
     "$SRCDIR/small.txt" "$SRCDIR/medium.bin"
 echo ""
 
+echo "=== lsz -> rrz multi-file ==="
+run_test "lsz->rrz multi (small+empty+medium)" "$LSZ" "-q" "$RRZ" "-q -y" "$TIMEOUT_LARGE" \
+    "$SRCDIR/small.txt" "$SRCDIR/empty.dat" "$SRCDIR/medium.bin"
+echo ""
+
 echo "=== YModem ==="
 run_test "sb->lrb small text"      "$BIN_DIR/sb" "" "$BIN_DIR/lrb" "-q -y" "$TIMEOUT_SMALL" "$SRCDIR/small.txt"
 run_test "sb->lrb medium binary"   "$BIN_DIR/sb" "" "$BIN_DIR/lrb" "-q -y" "$TIMEOUT_SMALL" "$SRCDIR/medium.bin"
