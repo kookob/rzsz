@@ -12,6 +12,7 @@ use crate::zmodem::crc::update_crc16;
 
 const STX: u8 = 0x02;
 const EOT: u8 = 0x04;
+const CAN: u8 = 0x18;
 const ACK: u8 = 0x06;
 const NAK: u8 = 0x15;
 const WANTCRC: u8 = b'C';
@@ -71,6 +72,18 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
     quiet: bool,
     verbosity: u8,
 ) -> Result<(Vec<String>, u64), io::Error> {
+    ymodem_receive_with_protection(reader, out, output_dir, quiet, verbosity, false)
+}
+
+/// With protection enabled, cancel the batch if a file cannot be created exclusively.
+pub fn ymodem_receive_with_protection<R: Read + AsFd, W: Write>(
+    reader: &mut ModemReader<R>,
+    out: &mut W,
+    output_dir: &Path,
+    quiet: bool,
+    verbosity: u8,
+    protect: bool,
+) -> Result<(Vec<String>, u64), io::Error> {
     let mut received_files = Vec::new();
     let mut total_bytes: u64 = 0;
 
@@ -120,14 +133,12 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
             continue;
         }
 
-        // ACK block 0
-        out.write_all(&[ACK])?;
-        out.flush()?;
-
         // Parse filename from header
         let nul_pos = header.iter().position(|&b| b == 0).unwrap_or(0);
         if nul_pos == 0 {
             // Empty filename = end of batch
+            out.write_all(&[ACK])?;
+            out.flush()?;
             break;
         }
 
@@ -168,17 +179,30 @@ pub fn ymodem_receive<R: Read + AsFd, W: Write>(
 
         let dest = output_dir.join(&file_name);
 
-        // Send 'C' to start data reception (skip handshake inside xmodem)
-        out.write_all(&[WANTCRC])?;
-        out.flush()?;
+        // YModem has no per-file skip. Reserve the name before accepting
+        // the header so a collision cancels the batch before data starts.
+        let mut file = if protect {
+            match File::create_new(&dest) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    out.write_all(&[CAN, CAN])?;
+                    out.flush()?;
+                    return Err(io::Error::new(e.kind(), format!("{}: {e}", dest.display())));
+                }
+            }
+        } else {
+            None
+        };
 
-        // Receive file data (skip initial C/NAK handshake)
-        let bytes = xmodem::xmodem_receive_blocks(reader, out, &dest, true, quiet, verbosity, (file_size > 0).then_some(file_size))?;
+        out.write_all(&[ACK, WANTCRC])?;
+        out.flush()?;
+        let bytes = xmodem::receive_blocks_to(
+            reader, out, (&dest, &mut file), true, quiet, verbosity, (file_size > 0).then_some(file_size),
+        )?;
 
         // Truncate to actual file size if known (remove XModem padding)
         if file_size > 0 && bytes > file_size {
-            let f = File::options().write(true).open(&dest)?;
-            f.set_len(file_size)?;
+            file.expect("received data requires an open file").set_len(file_size)?;
             total_bytes += file_size;
         } else {
             total_bytes += bytes;

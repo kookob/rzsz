@@ -87,13 +87,31 @@ fn main() {
             a == "-q" || a == "--quiet"
                 || (a.starts_with('-') && !a.starts_with("--") && a.contains('q'))
         });
+        let mut protect = false;
+        for arg in args.iter().skip(1).take_while(|a| *a != "--") {
+            match arg.as_str() {
+                "--protect" => protect = true,
+                "--overwrite" => protect = false,
+                a if a.starts_with('-') && !a.starts_with("--") => {
+                    for flag in a[1..].chars() {
+                        match flag {
+                            'p' => protect = true,
+                            'y' => protect = false,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let _guard = TerminalGuard::new(0).ok();
         if let Some(ref guard) = _guard { let _ = guard.set_raw(); }
         let stdin_fd = stdin();
         let mut reader = rzsz::serial::reader::ModemReader::new(stdin_fd.lock(), 16384);
         let mut out = stdout().lock();
-        let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."), quiet,
-                                                  if verbosable {1} else {0});
+        let result = rzsz::ymodem::ymodem_receive_with_protection(
+            &mut reader, &mut out, &PathBuf::from("."), quiet, u8::from(verbosable), protect,
+        );
         drop(out);
         drop(reader);
         drop(_guard);

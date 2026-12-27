@@ -176,7 +176,7 @@ fn main() {
             }
             do_ymodem_send(program_name, &files, send_cfg.quiet, send_cfg.verbosity);
         }
-        (false, Proto::Y) => do_ymodem_receive(program_name, recv_cfg.quiet, recv_cfg.verbosity),
+        (false, Proto::Y) => do_ymodem_receive(program_name, &recv_cfg),
         (true, Proto::Z) => {
             if files.is_empty() {
                 eprintln!("usage: {program_name} [options] file...");
@@ -284,13 +284,16 @@ fn do_ymodem_send(program_name: &str, files: &[String], quiet: bool, verbosity: 
     }
 }
 
-fn do_ymodem_receive(program_name: &str, quiet: bool, verbosity: u8) -> ! {
+fn do_ymodem_receive(program_name: &str, config: &ReceiverConfig) -> ! {
+    let (quiet, verbosity) = (config.quiet, config.verbosity);
     let guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
     let stdin_fd = stdin();
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
-    let result = rzsz::ymodem::ymodem_receive(&mut reader, &mut out, &PathBuf::from("."), quiet, verbosity);
+    let result = rzsz::ymodem::ymodem_receive_with_protection(
+        &mut reader, &mut out, &config.output_dir, quiet, verbosity, config.protect,
+    );
     drop(out); drop(reader); drop(guard);
     match result {
         Ok((files, total_bytes)) => {
