@@ -99,3 +99,5 @@ run "C lsb -> zz rb -v  2M"         0       - up   "$B/rb-v" "$B/lsb" "$WORK/2M.
 echo
 echo "Results: $pass passed, $fail failed (out of $((pass + fail)))"
 [[ $fail -eq 0 ]]
+
+python3 "$SCRIPT_DIR/terminal_signals.py" "$ZZ"
