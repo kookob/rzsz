@@ -35,6 +35,8 @@ for bin in "$LSZ" "$LRZ"; do
     fi
 done
 
+python3 "$SCRIPT_DIR/ymodem_protect.py" "$ZZ"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
