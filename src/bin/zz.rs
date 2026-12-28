@@ -252,6 +252,9 @@ fn do_xmodem_receive(program_name: &str, dest: &str, quiet: bool, verbosity: u8)
     let mut reader = ModemReader::new(stdin_fd.lock(), 16384);
     let mut out = stdout().lock();
     let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true, quiet, verbosity);
+    if let Err(ref e) = result {
+        if guard.is_some() && !rzsz::xmodem::is_user_abort(e) { common::stop_sender(&mut out); }
+    }
     drop(out); drop(reader); drop(guard);
     match result {
         Ok(bytes) => {
@@ -300,6 +303,9 @@ fn do_ymodem_receive(program_name: &str, config: &ReceiverConfig) -> ! {
     let result = rzsz::ymodem::ymodem_receive_with_protection(
         &mut reader, &mut out, &config.output_dir, quiet, verbosity, config.protect,
     );
+    if let Err(ref e) = result {
+        if guard.is_some() && !rzsz::xmodem::is_user_abort(e) { common::stop_sender(&mut out); }
+    }
     drop(out); drop(reader); drop(guard);
     match result {
         Ok((files, total_bytes)) => {
@@ -426,11 +432,14 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
                 0
             }
             Err(ref e) => {
-                // C lrz: canit() so the terminal's sz stops and the shell
-                // doesn't get the rest of the transfer as keystrokes
-                // (unless it is the one who cancelled)
-                if !matches!(e, rzsz::zmodem::session::ZError::Cancelled) {
-                    let _ = session.encoder.send_cancel(&mut out);
+                match e {
+                    // The sender has stopped already.
+                    rzsz::zmodem::session::ZError::Cancelled => {}
+                    // Nobody is sending: don't swallow what the user types.
+                    rzsz::zmodem::session::ZError::Interrupted => {
+                        let _ = session.encoder.send_cancel(&mut out);
+                    }
+                    _ => common::stop_sender(&mut out),
                 }
                 let msg = format!("\r{program_name}: {e}{}", no_zmodem_hint(e));
                 let code = exit_code_for(e);

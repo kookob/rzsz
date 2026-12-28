@@ -72,6 +72,9 @@ fn main() {
         let mut out = stdout().lock();
         let result = rzsz::xmodem::xmodem_receive(&mut reader, &mut out, &PathBuf::from(dest), true, quiet,
                                                   if verbosable {1} else {0});
+        if let Err(ref e) = result {
+            if _guard.is_some() && !rzsz::xmodem::is_user_abort(e) { common::stop_sender(&mut out); }
+        }
         drop(out);
         drop(reader);
         drop(_guard);
@@ -118,6 +121,9 @@ fn main() {
         let result = rzsz::ymodem::ymodem_receive_with_protection(
             &mut reader, &mut out, &PathBuf::from("."), quiet, u8::from(verbosable), protect,
         );
+        if let Err(ref e) = result {
+            if _guard.is_some() && !rzsz::xmodem::is_user_abort(e) { common::stop_sender(&mut out); }
+        }
         drop(out);
         drop(reader);
         drop(_guard);
@@ -285,6 +291,11 @@ fn main() {
                 0
             }
             Err(ref e) => {
+                // See zz.rs: the sender has stopped, or never started.
+                if !matches!(e, rzsz::zmodem::session::ZError::Cancelled
+                    | rzsz::zmodem::session::ZError::Interrupted) {
+                    common::stop_sender(&mut out);
+                }
                 let msg = format!("{program_name}: {e}");
                 drop(out);
                 drop(reader);

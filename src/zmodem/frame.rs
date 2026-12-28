@@ -3,6 +3,12 @@ use std::io::{self, Write};
 use super::crc::{update_crc16, update_crc32};
 use super::escape::EscapeTable;
 
+/// Cancels a transfer in any of the protocols (C lrzsz: canit).
+pub const CANCEL: [u8; 20] = [
+    0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, // CAN * 10
+    0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, // BS * 10
+];
+
 /// ZModem frame types — exhaustive enum forces handling of all protocol states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -470,12 +476,8 @@ impl FrameEncoder {
 
     /// Send cancel sequence (CAN * 10 + BS * 10).
     pub fn send_cancel<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
-        let cancel: [u8; 20] = [
-            0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, // CAN * 10
-            0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, // BS * 10
-        ];
         out.flush()?;
-        out.write_all(&cancel)?;
+        out.write_all(&CANCEL)?;
         out.flush()?;
         Ok(())
     }
