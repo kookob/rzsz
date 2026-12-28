@@ -39,7 +39,7 @@ fn main() {
         eprintln!("cannot install signal handlers: {e}");
         process::exit(1);
     }
-    let args: Vec<String> = env::args().collect();
+    let args = common::args(false);
     let program_name = args
         .first()
         .and_then(|a| a.rsplit('/').next())
@@ -202,17 +202,6 @@ fn main() {
             "-E" | "--rename" => {
                 config.rename = true; // rename = don't clobber, closest equivalent
             }
-            "-n" | "--newer" | "-N" | "--newer-or-longer" => {} // accept silently
-            "-c" | "--with-crc" | "-C" | "--allow-commands" => {} // accept silently
-            "-D" | "--null" | "-t" | "--timeout" | "-w" | "--windowsize"
-            | "-B" | "--bufsize" | "-O" | "--disable-timeout"
-            | "-s" | "--stop-at" | "-S" | "--timesync"
-            | "-m" | "--min-bps" | "-M" | "--min-bps-time"
-            | "--syslog" | "--syslog-facility" | "--syslog-severity"
-            | "--log-level" | "--delay-startup" => {
-                // Options that take a value — skip next arg too
-                i += 1;
-            }
             other if other.starts_with('-') && !other.starts_with("--") && other.len() > 2 => {
                 // Handle combined short options like -vvbEe
                 let chars: Vec<char> = other[1..].chars().collect();
@@ -245,14 +234,7 @@ fn main() {
         i += 1;
     }
 
-    // Output "rz waiting to receive." BEFORE raw mode so terminal emulators
-    // (Xshell, iTerm2, SecureCRT) can detect ZModem and enter transfer mode.
-    {
-        use std::io::Write;
-        let mut out = stdout().lock();
-        let _ = out.write_all(b"rz waiting to receive.\r\n");
-        let _ = out.flush();
-    }
+    common::greet_sender(); // before raw mode
 
     // Set up terminal — must be restored before exit
     let mut guard = TerminalGuard::new(0).ok();
@@ -280,6 +262,7 @@ fn main() {
                 drop(reader);
                 // Restore terminal before printing
                 guard.take();
+                common::end_receive(&session.notices);
                 if !config.quiet {
                     if config.verbosity == 0 {
                         for f in &names {
@@ -300,6 +283,7 @@ fn main() {
                 drop(out);
                 drop(reader);
                 guard.take();
+                common::end_receive(&session.notices);
                 eprintln!("{msg}");
                 1
             }

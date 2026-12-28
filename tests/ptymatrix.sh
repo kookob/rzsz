@@ -37,6 +37,7 @@ done
 
 python3 "$SCRIPT_DIR/ymodem_protect.py" "$ZZ"
 python3 "$SCRIPT_DIR/receive_exit_code.py" "$ZZ" "$ZZ"
+python3 "$SCRIPT_DIR/receive_messages.py" "$ZZ" "$ZZ"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

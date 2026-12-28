@@ -353,6 +353,14 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
             continue;
         }
 
+        // --protect: skip before the sender starts. After ZRPOS it would have
+        // sent a small file already, and report it as transferred.
+        if config.protect && file_path.exists() {
+            session.notices.push(format!("skipped (already exists): {}", file_info.display()));
+            session.send_pos_header(FrameType::ZSkip, 0, out)?;
+            continue;
+        }
+
         // Tell sender where to start
         session.send_pos_header(FrameType::ZRpos, start_pos, out)?;
 
@@ -382,7 +390,7 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
             Err(ZError::Io(e)) => {
                 // Local write failed (ZSKIP already sent); the sender may
                 // still be streaming this file — consume it, then go on.
-                eprintln!("error receiving {}: {}", file_info.display(), e);
+                session.notices.push(format!("error receiving {}: {}", file_info.display(), e));
                 drain_until_eof(session, reader);
             }
             // Protocol failure after all retries: caller cancels the session.
@@ -401,13 +409,6 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
     expected_size: u64,
     config: &ReceiverConfig,
 ) -> Result<u64, ZError> {
-    // --protect: skip if file exists
-    if path.exists() && config.protect {
-        eprintln!("skipped (already exists): {}", path.display());
-        session.send_pos_header(FrameType::ZSkip, 0, out)?;
-        return Ok(0);
-    }
-
     // --rename (-E): generate unique name if file exists
     let path = if path.exists() && config.rename {
         let mut candidate = path.to_path_buf();
@@ -417,7 +418,7 @@ fn receive_file_data<R: Read + AsFd, W: Write>(
                 break;
             }
         }
-        eprintln!("rename: {} -> {}", path.display(), candidate.display());
+        session.notices.push(format!("rename: {} -> {}", path.display(), candidate.display()));
         candidate
     } else {
         path.to_path_buf()

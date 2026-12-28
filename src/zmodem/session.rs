@@ -97,6 +97,10 @@ pub struct Session {
     /// nothing but keystrokes (e.g. a terminal without ZModem support, where
     /// ISIG is off in raw mode and Ctrl+C would otherwise do nothing).
     pub abort_on_intr: bool,
+    /// What the user should know about single files, for the caller to print
+    /// once the session is over. During it, a terminal takes everything on
+    /// the line for protocol data and shows none of it.
+    pub notices: Vec<String>,
 }
 
 impl Default for Session {
@@ -121,6 +125,7 @@ impl Session {
             // RETRY_MAX, or the receiver gives up before it resyncs.
             rx_window: 40_000,
             abort_on_intr: false,
+            notices: Vec::new(),
         }
     }
 

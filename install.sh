@@ -37,6 +37,19 @@ detect_arch() {
     esac
 }
 
+# Only Linux binaries are published: anywhere else they would not run
+check_os() {
+    local os
+    os=$(uname -s)
+    if [ "$os" != "Linux" ]; then
+        error "The prebuilt binaries are for Linux only, this is $os."
+        error "Install rzsz on the server you connect to. The computer in front of you"
+        error "needs a terminal with ZModem support:"
+        error "  https://github.com/$REPO#terminal-compatibility"
+        exit 1
+    fi
+}
+
 # Detect if running as root
 check_root() {
     if [ "$(id -u)" -ne 0 ]; then
@@ -236,11 +249,12 @@ main() {
     echo "  └─────────────────────────────────┘"
     echo ""
 
-    check_root
-
     if [ "${1:-}" = "--uninstall" ] || [ "${1:-}" = "uninstall" ]; then
+        check_root
         do_uninstall
     else
+        check_os
+        check_root
         do_install
     fi
 }

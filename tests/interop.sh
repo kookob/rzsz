@@ -51,6 +51,7 @@ done
 
 python3 "$SCRIPT_DIR/ymodem_protect.py" "$RRZ"
 python3 "$SCRIPT_DIR/receive_exit_code.py" "$RRZ" "$RSZ"
+python3 "$SCRIPT_DIR/receive_messages.py" "$RRZ" "$RSZ"
 
 # ---------------------------------------------------------------------------
 # Temp directory + cleanup
