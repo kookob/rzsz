@@ -8,6 +8,8 @@
 //!
 //! Part of the rzsz package, a Rust rewrite of lrzsz.
 
+mod common;
+
 use std::env;
 use std::io::{self, stdin, stdout};
 use std::path::{Path, PathBuf};
@@ -64,6 +66,10 @@ fn print_usage(name: &str) {
 }
 
 fn main() {
+    if let Err(e) = common::restore_on_signal() {
+        eprintln!("cannot install signal handlers: {e}");
+        process::exit(1);
+    }
     let args: Vec<String> = env::args().collect();
     let program_name = args
         .first()

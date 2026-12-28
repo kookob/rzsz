@@ -1,6 +1,8 @@
 //! rsz — send files with X/Y/ZModem protocol.
 //! Part of the rzsz package, a Rust rewrite of lrzsz.
 
+mod common;
+
 use std::env;
 use std::io::{stdin, stdout};
 use std::path::Path;
@@ -32,6 +34,10 @@ fn print_usage(program_name: &str) {
 }
 
 fn main() {
+    if let Err(e) = common::restore_on_signal() {
+        eprintln!("cannot install signal handlers: {e}");
+        process::exit(1);
+    }
     let args: Vec<String> = env::args().collect();
     let program_name = args
         .first()
