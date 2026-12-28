@@ -11,7 +11,7 @@
 mod common;
 
 use std::env;
-use std::io::{self, stdin, stdout};
+use std::io::{stdin, stdout};
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -425,13 +425,13 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
                 }
                 0
             }
-            Err(rzsz::zmodem::session::ZError::Cancelled) => 0,
-            Err(rzsz::zmodem::session::ZError::Io(ref e))
-                if e.kind() == io::ErrorKind::BrokenPipe => 0,
             Err(ref e) => {
                 // C lrz: canit() so the terminal's sz stops and the shell
                 // doesn't get the rest of the transfer as keystrokes
-                let _ = session.encoder.send_cancel(&mut out);
+                // (unless it is the one who cancelled)
+                if !matches!(e, rzsz::zmodem::session::ZError::Cancelled) {
+                    let _ = session.encoder.send_cancel(&mut out);
+                }
                 let msg = format!("\r{program_name}: {e}{}", no_zmodem_hint(e));
                 let code = exit_code_for(e);
                 drop(out); drop(reader); guard.take();
