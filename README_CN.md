@@ -17,7 +17,7 @@ rzsz 是经典 Unix 文件传输工具 [lrzsz](https://ohse.de/uwe/software/lrzs
 - **XModem** — 128 字节/1K 字节块、CRC-16 和校验和模式
 - **YModem** — 批量传输、文件头、文件大小跟踪
 - **安全** — 默认受限模式、路径穿越防护、文件名净化
-- **终端兼容** — 支持 Xshell、SecureCRT、iTerm2、MobaXterm
+- **终端兼容** — 支持 Xshell、SecureCRT、ShellRS、MobaXterm；iTerm2 需要[额外配置](#iterm2)
 - **零依赖** — musl 静态链接构建，可在任何 Linux 系统上运行
 
 ## 快速开始
@@ -123,13 +123,43 @@ zz --help             # 查看所有选项
 |------|-------------|------|
 | Xshell | 内置 | 已测试 |
 | SecureCRT | 内置 | 兼容 |
-| iTerm2 | 可配置触发器 | 兼容 |
+| ShellRS | 内置 | 已测试 |
+| iTerm2 | 触发器加脚本 | 需[配置](#iterm2)，未实测 |
 | MobaXterm | 内置 | 兼容 |
 | Tabby | 插件 | 兼容 |
+| macOS 自带终端 | 无 | 请用 scp |
 | Windows Terminal | 无 | 请用 scp |
 | PuTTY | 无 | 请用 scp |
 
-> ZModem 需要终端模拟器主动参与文件传输。Windows Terminal 和 PuTTY 不具备此能力，建议使用 scp/sftp 替代。
+> ZModem 需要终端模拟器主动参与文件传输。macOS 自带终端、Windows Terminal 和 PuTTY 不具备此能力，建议使用 scp/sftp 替代。
+
+rzsz 装在服务器上。终端内置 ZModem 时，你面前的电脑除了终端什么都不用装。
+
+### iTerm2
+
+iTerm2 本身不支持 ZModem：服务器发起传输时，要靠触发器在 Mac 上启动 `rz`/`sz`。以下配置我们没有实测过。
+
+1. 在 Mac 上安装 C 版 lrzsz 和 [iterm2-zmodem](https://github.com/RobberPhex/iTerm2-zmodem) 脚本。最后一条命令会打印第 2 步要用的路径：
+
+```bash
+brew install lrzsz
+P=$(brew --prefix)
+for f in send recv; do
+  curl -fsSL "https://raw.githubusercontent.com/RobberPhex/iTerm2-zmodem/main/iterm2-$f-zmodem.sh" \
+    | sed "s#/usr/local/bin/#$P/bin/#" > "$P/bin/iterm2-$f-zmodem.sh"
+  chmod +x "$P/bin/iterm2-$f-zmodem.sh"
+done
+ls "$P"/bin/iterm2-*-zmodem.sh
+```
+
+2. 在 Settings > Profiles > Advanced > Triggers 里添加下面两条，都勾选 Instant：
+
+   | Regular expression | Action | Parameters |
+   |--------------------|--------|------------|
+   | `rz waiting to receive.\*\*B0100` | Run Silent Coprocess | `iterm2-send-zmodem.sh` 的路径 |
+   | `\*\*B00000000000000` | Run Silent Coprocess | `iterm2-recv-zmodem.sh` 的路径 |
+
+第一条用于上传，服务器上的 rzsz 需要 0.1.11 或更高版本。
 
 ## 与 lrzsz 对比
 

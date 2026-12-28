@@ -13,7 +13,7 @@ A modern Rust rewrite of the classic [lrzsz](https://ohse.de/uwe/software/lrzsz.
 - **XModem** — 128B/1K blocks, CRC-16 and checksum modes
 - **YModem** — Batch transfer with file headers, size tracking
 - **Secure** — Restricted mode by default, path traversal protection, filename sanitization
-- **Terminal compatible** — Works with Xshell, SecureCRT, iTerm2, MobaXterm
+- **Terminal compatible** — Works with Xshell, SecureCRT, ShellRS, MobaXterm; iTerm2 needs [some setup](#iterm2)
 - **Zero dependencies** — Static musl build, runs on any Linux (x86_64, aarch64)
 
 ## Quick Start
@@ -133,11 +133,41 @@ For full option support, use ZModem (the default).
 |----------|---------------|--------|
 | Xshell | Built-in | Tested |
 | SecureCRT | Built-in | Compatible |
-| iTerm2 | Configurable trigger | Compatible |
+| ShellRS | Built-in | Tested |
+| iTerm2 | Triggers and scripts | Needs [setup](#iterm2), not tested |
 | MobaXterm | Built-in | Compatible |
 | Tabby | Plugin | Compatible |
+| macOS Terminal | None | Use `scp` instead |
 | Windows Terminal | None | Use `scp` instead |
 | PuTTY | None | Use `scp` instead |
+
+rzsz goes on the server. With built-in support, the computer in front of you needs nothing but the terminal.
+
+### iTerm2
+
+iTerm2 does not speak ZModem itself: a trigger has to start `rz`/`sz` on the Mac when the server announces a transfer. We have not tested this setup.
+
+1. On the Mac, install C lrzsz and the [iterm2-zmodem](https://github.com/RobberPhex/iTerm2-zmodem) scripts. The last command prints the paths for step 2:
+
+```bash
+brew install lrzsz
+P=$(brew --prefix)
+for f in send recv; do
+  curl -fsSL "https://raw.githubusercontent.com/RobberPhex/iTerm2-zmodem/main/iterm2-$f-zmodem.sh" \
+    | sed "s#/usr/local/bin/#$P/bin/#" > "$P/bin/iterm2-$f-zmodem.sh"
+  chmod +x "$P/bin/iterm2-$f-zmodem.sh"
+done
+ls "$P"/bin/iterm2-*-zmodem.sh
+```
+
+2. In Settings > Profiles > Advanced > Triggers, add both of these, with "Instant" checked:
+
+   | Regular expression | Action | Parameters |
+   |--------------------|--------|------------|
+   | `rz waiting to receive.\*\*B0100` | Run Silent Coprocess | path of `iterm2-send-zmodem.sh` |
+   | `\*\*B00000000000000` | Run Silent Coprocess | path of `iterm2-recv-zmodem.sh` |
+
+The first trigger, for uploads, needs rzsz 0.1.11 or later on the server.
 
 ## Building from Source
 

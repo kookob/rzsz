@@ -43,6 +43,7 @@ jobs:
       - run: cargo build --release
       - run: bash tests/interop.sh
       - run: bash tests/ptymatrix.sh
+      - run: bash tests/install.sh
 
   build:
     runs-on: ubuntu-latest

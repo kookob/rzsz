@@ -38,7 +38,7 @@ fn main() {
         eprintln!("cannot install signal handlers: {e}");
         process::exit(1);
     }
-    let args: Vec<String> = env::args().collect();
+    let args = common::args(true);
     let program_name = args
         .first()
         .and_then(|a| a.rsplit('/').next())

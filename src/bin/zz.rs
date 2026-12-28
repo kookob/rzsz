@@ -70,13 +70,11 @@ fn main() {
         eprintln!("cannot install signal handlers: {e}");
         process::exit(1);
     }
-    let args: Vec<String> = env::args().collect();
-    let program_name = args
-        .first()
-        .and_then(|a| a.rsplit('/').next())
-        .unwrap_or("zz");
+    let name = env::args().next().unwrap_or_default();
+    let program_name = name.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("zz");
 
     let forced = detect_mode(program_name);
+    let args = common::args(matches!(forced, Some((true, _))));
 
     // Parse options (shared between send and receive)
     let mut send_cfg = SenderConfig::default();
@@ -399,9 +397,7 @@ fn do_send(program_name: &str, files: &[String], config: &SenderConfig) -> ! {
 }
 
 fn do_receive(program_name: &str, config: &ReceiverConfig) {
-    // Minimal trigger for terminal emulators (Xshell, etc.) — must be before raw mode
-    let _ = std::io::Write::write_all(&mut std::io::stdout(), b"rz\r\n");
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    common::greet_sender(); // before raw mode
 
     let mut guard = TerminalGuard::new(0).ok();
     if let Some(ref g) = guard { let _ = g.set_raw(); }
@@ -423,6 +419,7 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
             Ok((ref files, total_bytes)) => {
                 let names: Vec<String> = files.clone();
                 drop(out); drop(reader); guard.take();
+                common::end_receive(&session.notices);
                 if !config.quiet {
                     if config.verbosity == 0 {
                         for f in &names { eprintln!("\rreceived: {f}"); }
@@ -444,6 +441,7 @@ fn do_receive(program_name: &str, config: &ReceiverConfig) {
                 let msg = format!("\r{program_name}: {e}{}", no_zmodem_hint(e));
                 let code = exit_code_for(e);
                 drop(out); drop(reader); guard.take();
+                common::end_receive(&session.notices);
                 eprintln!("{msg}");
                 code
             }
