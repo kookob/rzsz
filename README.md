@@ -73,7 +73,7 @@ zz --help             # Show all options
 | Option | Behavior |
 |--------|----------|
 | Default (no flags) | Overwrite existing files |
-| `-p` / `--protect` | Skip existing files with message |
+| `-p` / `--protect` | ZModem skips existing files. YModem cancels the batch on an existing file. |
 | `-E` / `--rename` | Auto-rename (file.1, file.2, ...) |
 
 ## How It Works
@@ -97,7 +97,7 @@ X/YModem are provided for compatibility. Only ZModem mode honors the full option
 
 - **XModem send**: `-k` / `-8` selects 1024-byte blocks; other send options are ignored.
 - **XModem receive**: the first non-flag argument is the destination filename (XModem has no filename in the protocol). Output is padded to the block boundary.
-- **YModem receive**: `-q` suppresses the `received:` line; `-p` / `-y` / `-E` / `-r` / `-R` / `-U` have no effect (files are always overwritten into the current directory with the filename from block 0).
+- **YModem receive**: Files go into the current directory under the basename from block 0. By default or with `-y`, existing files are overwritten. With `-p`, the receiver cancels the batch and exits with an error if it cannot create a new file. Earlier files remain on disk. `-q` suppresses the `received:` line. `-E` / `-r` / `-R` / `-U` have no effect.
 
 For full option support, use ZModem (the default).
 

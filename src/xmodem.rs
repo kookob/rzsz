@@ -221,7 +221,7 @@ pub fn xmodem_receive<R: Read + AsFd, W: Write>(
 
     // Ctrl+C still aborts here: nothing has arrived yet (see receive_blocks).
     let progress = Progress::new(dest, TransferDirection::Receive, None, 0, quiet, verbosity);
-    let result = receive_blocks(reader, out, dest, use_crc, true, progress);
+    let result = receive_blocks(reader, out, dest, use_crc, true, progress, &mut None);
     report_received(dest, None, quiet, verbosity, &result);
     result
 }
@@ -239,8 +239,21 @@ pub fn xmodem_receive_blocks<R: Read + AsFd, W: Write>(
     verbosity: u8,
     total: Option<u64>,
 ) -> Result<u64, io::Error> {
+    receive_blocks_to(reader, out, (dest, &mut None), use_crc, quiet, verbosity, total)
+}
+
+// YModem can reserve a file before ACK and trim padding on the same handle.
+pub(crate) fn receive_blocks_to<R: Read + AsFd, W: Write>(
+    reader: &mut ModemReader<R>,
+    out: &mut W,
+    (dest, file): (&Path, &mut Option<File>),
+    use_crc: bool,
+    quiet: bool,
+    verbosity: u8,
+    total: Option<u64>,
+) -> Result<u64, io::Error> {
     let progress = Progress::new(dest, TransferDirection::Receive, total, 0, quiet, verbosity);
-    let result = receive_blocks(reader, out, dest, use_crc, false, progress);
+    let result = receive_blocks(reader, out, dest, use_crc, false, progress, file);
     report_received(dest, total, quiet, verbosity, &result);
     result
 }
@@ -274,8 +287,8 @@ fn receive_blocks<R: Read + AsFd, W: Write>(
     use_crc: bool,
     abort_on_intr: bool,
     mut progress: Progress,
+    file: &mut Option<File>,
 ) -> Result<u64, io::Error> {
-    let mut file: Option<File> = None;
     let mut sectnum: u8 = 1;
     let mut bytes_received: u64 = 0;
     let mut errors = 0u32;
