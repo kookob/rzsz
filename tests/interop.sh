@@ -50,6 +50,7 @@ for bin in "$LSZ" "$LRZ"; do
 done
 
 python3 "$SCRIPT_DIR/ymodem_protect.py" "$RRZ"
+python3 "$SCRIPT_DIR/receive_exit_code.py" "$RRZ" "$RSZ"
 
 # ---------------------------------------------------------------------------
 # Temp directory + cleanup

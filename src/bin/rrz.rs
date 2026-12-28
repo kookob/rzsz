@@ -284,9 +284,6 @@ fn main() {
                 }
                 0
             }
-            Err(rzsz::zmodem::session::ZError::Cancelled) => 0,
-            Err(rzsz::zmodem::session::ZError::Io(ref e))
-                if e.kind() == std::io::ErrorKind::BrokenPipe => 0,
             Err(ref e) => {
                 let msg = format!("{program_name}: {e}");
                 drop(out);

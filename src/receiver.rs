@@ -132,7 +132,11 @@ fn ackbibi<R: Read + AsFd, W: Write>(
         let hdr = store_position(0);
         // Use hex header like C lrz does
         let mut enc = FrameEncoder::new();
-        enc.send_hex_header(FrameType::ZFin, &hdr, out)?;
+        match enc.send_hex_header(FrameType::ZFin, &hdr, out) {
+            // The sender left without waiting for our ZFIN: all files are in.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
+            r => r?,
+        }
 
         // Wait for 'O' (first byte of "OO")
         match reader.read_byte(session.rx_timeout_tenths) {
@@ -361,14 +365,19 @@ pub fn receive_files<R: Read + AsFd, W: Write>(
                 total_bytes += bytes;
                 received_files.push(file_info.display());
             }
-            Err(ZError::Io(ref e)) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-                break Ok((received_files, total_bytes));
-            }
             Err(ZError::Cancelled) => {
-                // User cancelled — send cancel and exit immediately
+                // User cancelled — send cancel and exit immediately (another
+                // ZRINIT would pop up the terminal's upload dialog again)
                 let _ = session.encoder.send_cancel(&mut *out);
                 eprintln!("error receiving {}: transfer cancelled", file_info.display());
-                break Ok((received_files, total_bytes));
+                return Err(ZError::Cancelled);
+            }
+            // The line is gone, and the rest of this file with it.
+            Err(ZError::Io(e)) if matches!(
+                e.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe
+            ) => {
+                eprintln!("error receiving {}: {}", file_info.display(), e);
+                return Err(ZError::Io(e));
             }
             Err(ZError::Io(e)) => {
                 // Local write failed (ZSKIP already sent); the sender may
